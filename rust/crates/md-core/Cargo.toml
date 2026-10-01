@@ -1,0 +1,29 @@
+[package]
+name = "md-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared Media Downloader services: flags, downloads, FFmpeg, yt-dlp, and ONNX."
+
+[dependencies]
+anyhow = "1"
+arboard = "3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+md-5 = "0.10"
+ndarray = "0.16"
+ort = { version = "=2.0.0-rc.10", features = ["download-binaries", "ndarray", "copy-dylibs"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+zip = "2.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_System_Time",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+] }

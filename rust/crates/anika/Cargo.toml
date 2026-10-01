@@ -1,0 +1,23 @@
+[package]
+name = "anika"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Anika desktop assistant."
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"
+global-hotkey = "0.6"
+image = { version = "0.25", default-features = false, features = ["png"] }
+md-core = { path = "../md-core" }
+serde_json = "1"
+time = { version = "0.3", features = ["local-offset"] }
+tray-icon = "0.19"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_UI_WindowsAndMessaging",
+] }

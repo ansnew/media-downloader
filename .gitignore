@@ -1,41 +1,20 @@
-# Python cache and compiled files
-__pycache__/
-*.py[cod]
-*$py.class
-*.pyo
-*.so
-*.pyd
-*.dll
+# Build output
+/target/
+rust/target/
+rust/dist/
+rust/resources/bin/
+release/
 
-# Local HTML drafts (keep the public privacy page)
-*.html
-!privacy.html
+# Local secrets and installers
+certs/
+*.pfx
+*.p12
+*.exe
+*.msi
+*.msix
+*.zip
 
-# Virtual environments and local env files
-.venv/
-.venv-wsl/
-venv/
-env/
-ENV/
-.env
-.env.*
-!.env.example
-
-# Tooling and test caches
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-.coverage.*
-htmlcov/
-pip-wheel-metadata/
-*.egg-info/
-.eggs/
-.tox/
-.nox/
-.hypothesis/
-
-# IDE and OS files
+# Editor and OS files
 .vscode/
 .idea/
 .cursor/
@@ -43,69 +22,5 @@ pip-wheel-metadata/
 .DS_Store
 Thumbs.db
 desktop.ini
-
-# -----------------------------------------------------------------------------
-# Anika desktop assistant (src/desktop_tools/anika/)
-# -----------------------------------------------------------------------------
-# Legacy folder name (renamed to anika)
-src/desktop_tools/yfun/
-
-# Scratch assets and one-off image tooling (not shipped in builds)
-src/desktop_tools/anika/**/*_nobg.png
-src/desktop_tools/anika/resources/walk3.png
-src/desktop_tools/anika/resources/focus2.png
-src/desktop_tools/anika/chroma_test.py
-src/desktop_tools/anika/restore_images.py
-src/desktop_tools/anika/remove_bg_careful.py
-
-# -----------------------------------------------------------------------------
-# Desktop app packaging (Nuitka / PyInstaller / Linux AppImage)
-# -----------------------------------------------------------------------------
-# Legacy in-app build folders (kept ignored during migration)
-src/desktop_tools/app/build/
-src/desktop_tools/app/dist/
-
-# Build temp outputs under release/
-release/
-release/**/build/
-release/**/pyinstaller-work/
-release/**/pyinstaller-dist/
-release/**/*.AppDir/
-release/**/appimagetool-*.AppImage
-
-# Nuitka / PyInstaller intermediate folders (e.g. media_download.build, *.dist)
-*.build/
-*.dist/
-*.onefile-build/
-*.spec
-
-# Local test code-signing material (never commit)
-certs/
-*.pfx
-*.p12
-
-# Packaged installers and bundles (local outputs)
-*.exe
-*.msi
-*.msix
-*.appx
-*.appxbundle
-*.AppImage
-*.deb
-*.rpm
-*.zip
-
-# -----------------------------------------------------------------------------
-# Build diagnostics and temp / runtime files
-# -----------------------------------------------------------------------------
-*.tmp
-*.bak
-*.part
-*.part.json
-*.ytdl
-*.temp
 *.log
-
-# yt-dlp / downloader scratch (if written under project tree)
-*.f4m
-*.m3u8.part
+*.tmp
