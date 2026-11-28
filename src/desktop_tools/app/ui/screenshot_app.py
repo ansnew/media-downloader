@@ -33,6 +33,8 @@ from desktop_tools.shared.resources import apply_window_icon
 from desktop_tools.app.config.runtime_flags import SCREENSHOT_DIM_ALPHA, get_tool_theme
 
 TOOL_SPECS = {
+    "move": {"icon": "✥", "label": "Move"},
+    "eraser": {"icon": "⌫", "label": "Eraser"},
     "pen": {"icon": "✎", "label": "Pen"},
     "highlighter": {"icon": "🖍", "label": "Mark"},
     "line": {"icon": "／", "label": "Line"},
@@ -56,8 +58,8 @@ ACTION_SPECS = {
 }
 
 QUICK_COLORS = ["#FF4D6D", "#F97316", "#FACC15", "#22C55E", "#38BDF8", "#8B5CF6", "#FFFFFF"]
-STROKE_WIDTHS = [3, 6, 10]
-TEXT_SIZES = [16, 22, 30, 40]
+STROKE_WIDTHS = [2, 3, 5, 7, 10, 14, 18]
+TEXT_SIZES = [12, 16, 20, 26, 32, 42, 54]
 
 SCREENSHOT_THEME_DEFAULTS = {
     "HUD_BG": "#ffffff",
@@ -93,15 +95,17 @@ class ScreenshotOverlay(tk.Toplevel):
 
         super().__init__(parent)
         self._skip_auto_center = True
+        self.withdraw()
+        self.overrideredirect(True)
         apply_window_icon(self, app_id="needyamin.media_downloader")
         self.parent_window = parent if isinstance(parent, (tk.Tk, tk.Toplevel)) else None
 
-        # Hide every app-owned window from the capture (hub, open tools):
-        # the frozen snapshot must contain only what was really on screen
-        # behind them. Restored when the overlay closes.
+        # Hide every app-owned window (including title bars and DWM frames)
+        # before taking the frozen desktop snapshot so the main GUI never
+        # appears in the screenshot. Restored cleanly when the overlay closes.
         self._capture_privacy_targets = []
-        for app_root in filter(None, (self._standalone_root, self.parent_window)):
-            self._capture_privacy_targets.extend(set_app_windows_capture_exclusion(app_root, True))
+        self._hidden_app_windows = []
+        self._hide_app_windows_for_capture()
 
         self.base_image, self.virtual_x, self.virtual_y, self.screen_width, self.screen_height = self._capture_screen()
         self.dimmed_image = Image.blend(
@@ -116,13 +120,16 @@ class ScreenshotOverlay(tk.Toplevel):
 
         self.active_tool = "pen"
         self.current_color = QUICK_COLORS[0]
-        self.stroke_index = 1
-        self.text_size_index = 1
+        self.stroke_index = 2
+        self.text_size_index = 2
         self.selection_box = None
         self.selection_anchor = None
         self.mode = "select"
         self.actions = []
         self.redo_stack = []
+        self.selected_action_index = None
+        self._move_last_point = None
+        self._selected_outline_item = None
         self.drag_origin = None
         self.drag_points = []
         self.text_editor = None
@@ -162,7 +169,6 @@ class ScreenshotOverlay(tk.Toplevel):
         self.canvas.pack(fill="both", expand=True)
         self.canvas.create_image(0, 0, anchor="nw", image=self.background_photo)
 
-        self._create_help_overlay()
         self._build_toolbar()
         self._bind_events()
 
@@ -170,10 +176,53 @@ class ScreenshotOverlay(tk.Toplevel):
         self.lift()
         self.focus_force()
 
+    def _hide_app_windows_for_capture(self):
+        """Withdraw all visible app windows so no GUI or title bar appears in the snapshot."""
+        seen = set()
+        roots = [w for w in (self._standalone_root, self.parent_window) if w is not None]
+        for app_root in roots:
+            try:
+                self._capture_privacy_targets.extend(set_app_windows_capture_exclusion(app_root, True))
+            except Exception:
+                pass
+            candidates = [app_root]
+            try:
+                candidates.extend(app_root.winfo_children())
+            except Exception:
+                pass
+            for win in candidates:
+                if win is self or id(win) in seen:
+                    continue
+                if not isinstance(win, (tk.Tk, tk.Toplevel)):
+                    continue
+                seen.add(id(win))
+                try:
+                    if not win.winfo_exists():
+                        continue
+                    prev_state = str(win.state())
+                    if prev_state != "withdrawn":
+                        self._hidden_app_windows.append((win, prev_state))
+                        win.withdraw()
+                except Exception:
+                    pass
+        if self._hidden_app_windows:
+            try:
+                (roots[0]).update()
+            except Exception:
+                pass
+            # Wait past Windows' ~350 ms menu-selection fade animation so the
+            # clicked "Tools -> YScreenshot" menu strip is completely gone.
+            time.sleep(0.42)
+            try:
+                (roots[0]).update()
+            except Exception:
+                pass
+
     def _capture_screen(self):
         try:
             return capture_desktop_snapshot(self)
         except Exception as exc:
+            self._restore_capture_privacy()
             self.destroy()
             raise RuntimeError(f"Could not capture the screen: {exc}") from exc
 
@@ -182,6 +231,14 @@ class ScreenshotOverlay(tk.Toplevel):
         self.bind("<Control-s>", lambda event: self.save_selection())
         self.bind("<Control-z>", lambda event: self.undo())
         self.bind("<Control-y>", lambda event: self.redo())
+        self.bind("<Delete>", lambda event: self._delete_selected_action())
+        self.bind("<BackSpace>", lambda event: self._delete_selected_action())
+        self.bind("<MouseWheel>", self._on_mouse_wheel)
+        self.bind("<Button-4>", self._on_mouse_wheel)
+        self.bind("<Button-5>", self._on_mouse_wheel)
+        self.canvas.bind("<MouseWheel>", self._on_mouse_wheel)
+        self.canvas.bind("<Button-4>", self._on_mouse_wheel)
+        self.canvas.bind("<Button-5>", self._on_mouse_wheel)
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
@@ -490,8 +547,18 @@ class ScreenshotOverlay(tk.Toplevel):
         if self.active_tool == "text" and tool_name != "text":
             self._commit_text_editor()
         self.active_tool = tool_name
+        try:
+            if tool_name == "move":
+                self.canvas.configure(cursor="fleur")
+            elif tool_name == "eraser":
+                self.canvas.configure(cursor="dotbox")
+            else:
+                self.canvas.configure(cursor="crosshair")
+        except Exception:
+            pass
         self._sync_text_editor_style()
         self._refresh_toolbar_state()
+        self._draw_selected_action_outline()
 
     def set_color(self, color):
         self.current_color = color.upper()
@@ -509,8 +576,45 @@ class ScreenshotOverlay(tk.Toplevel):
         if chosen and chosen[1]:
             self.set_color(chosen[1])
 
+    def _get_selected_action(self):
+        idx = self.selected_action_index
+        if idx is not None and 0 <= idx < len(self.actions):
+            return self.actions[idx]
+        return None
+
+    def _on_mouse_wheel(self, event):
+        if self.text_editor is not None:
+            return None
+        delta = getattr(event, "delta", 0)
+        if delta > 0 or getattr(event, "num", None) == 4:
+            self.increase_stroke_width()
+        elif delta < 0 or getattr(event, "num", None) == 5:
+            self.decrease_stroke_width()
+        return "break"
+
+    def _apply_size_to_selected_action(self, step: int):
+        action = self._get_selected_action()
+        if action is None:
+            return
+        if action.get("tool") == "text":
+            cur = int(action.get("font_size") or self._current_text_size())
+            idx = min(range(len(TEXT_SIZES)), key=lambda i: abs(TEXT_SIZES[i] - cur))
+            new_idx = max(0, min(len(TEXT_SIZES) - 1, idx + step))
+            action["font_size"] = TEXT_SIZES[new_idx]
+            self.text_size_index = new_idx
+        else:
+            cur = int(action.get("width") or STROKE_WIDTHS[self.stroke_index])
+            idx = min(range(len(STROKE_WIDTHS)), key=lambda i: abs(STROKE_WIDTHS[i] - cur))
+            new_idx = max(0, min(len(STROKE_WIDTHS) - 1, idx + step))
+            action["width"] = STROKE_WIDTHS[new_idx]
+            self.stroke_index = new_idx
+        self._refresh_selection_display()
+
     def decrease_stroke_width(self):
-        if self.active_tool == "text":
+        selected = self._get_selected_action()
+        if selected is not None:
+            self._apply_size_to_selected_action(-1)
+        elif self.active_tool == "text":
             if self.text_size_index > 0:
                 self.text_size_index -= 1
         else:
@@ -520,7 +624,10 @@ class ScreenshotOverlay(tk.Toplevel):
         self._refresh_toolbar_state()
 
     def increase_stroke_width(self):
-        if self.active_tool == "text":
+        selected = self._get_selected_action()
+        if selected is not None:
+            self._apply_size_to_selected_action(1)
+        elif self.active_tool == "text":
             if self.text_size_index < len(TEXT_SIZES) - 1:
                 self.text_size_index += 1
         else:
@@ -593,6 +700,7 @@ class ScreenshotOverlay(tk.Toplevel):
                 "font_size": font_size,
             }
         )
+        self.selected_action_index = len(self.actions) - 1
         self.redo_stack = []
         self._refresh_selection_display()
         return True
@@ -649,8 +757,8 @@ class ScreenshotOverlay(tk.Toplevel):
 
     def _clear_selection_items(self):
         self._destroy_text_editor()
-        for item_name in ("selection_image_item", "selection_border_item", "selection_label_item"):
-            item = getattr(self, item_name)
+        for item_name in ("selection_image_item", "selection_border_item", "selection_label_item", "_selected_outline_item"):
+            item = getattr(self, item_name, None)
             if item is not None:
                 self.canvas.delete(item)
                 setattr(self, item_name, None)
@@ -689,6 +797,7 @@ class ScreenshotOverlay(tk.Toplevel):
             text=f"{x1 - x0} x {y1 - y0}",
         )
         self._draw_selection_handles()
+        self._draw_selected_action_outline()
         self._show_toolbar()
 
     def _draw_selection_handles(self):
@@ -927,6 +1036,99 @@ class ScreenshotOverlay(tk.Toplevel):
                 coords.extend((px, py))
             self.canvas.coords(self._preview_item, *coords)
 
+    def _action_bounds(self, action):
+        tool = action.get("tool")
+        if tool in {"pen", "highlighter"}:
+            pts = action.get("points") or []
+            if not pts:
+                return None
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            pad = max(8, int(action.get("width", 5)) + 4)
+            return (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
+        if tool in {"line", "arrow", "border", "circle", "triangle"}:
+            start = action.get("start")
+            end = action.get("end")
+            if not start or not end:
+                return None
+            pad = max(8, int(action.get("width", 5)) + 4)
+            return (
+                min(start[0], end[0]) - pad,
+                min(start[1], end[1]) - pad,
+                max(start[0], end[0]) + pad,
+                max(start[1], end[1]) + pad,
+            )
+        if tool == "text":
+            pos = action.get("position")
+            text_val = str(action.get("text") or "")
+            if not pos or not text_val:
+                return None
+            font_size = int(action.get("font_size") or 20)
+            lines = text_val.splitlines() or [text_val]
+            max_chars = max(len(line) for line in lines)
+            est_w = max(40, int(max_chars * font_size * 0.62) + 12)
+            est_h = max(font_size + 8, int(len(lines) * font_size * 1.35) + 8)
+            return (pos[0] - 4, pos[1] - 4, pos[0] + est_w, pos[1] + est_h)
+        return None
+
+    def _hit_test_action(self, point):
+        px, py = point
+        for idx in range(len(self.actions) - 1, -1, -1):
+            bounds = self._action_bounds(self.actions[idx])
+            if bounds is None:
+                continue
+            x0, y0, x1, y1 = bounds
+            if x0 <= px <= x1 and y0 <= py <= y1:
+                return idx
+        return None
+
+    def _translate_action(self, action, dx, dy):
+        tool = action.get("tool")
+        if tool in {"pen", "highlighter"}:
+            action["points"] = [(p[0] + dx, p[1] + dy) for p in (action.get("points") or [])]
+        elif tool in {"line", "arrow", "border", "circle", "triangle"}:
+            sx, sy = action["start"]
+            ex, ey = action["end"]
+            action["start"] = (sx + dx, sy + dy)
+            action["end"] = (ex + dx, ey + dy)
+        elif tool == "text":
+            tx, ty = action["position"]
+            action["position"] = (tx + dx, ty + dy)
+
+    def _delete_selected_action(self):
+        if self.text_editor is not None:
+            return
+        idx = self.selected_action_index
+        if idx is None or not (0 <= idx < len(self.actions)):
+            return
+        removed = self.actions.pop(idx)
+        self.redo_stack.append(removed)
+        self.selected_action_index = len(self.actions) - 1 if self.actions else None
+        self._refresh_selection_display()
+
+    def _draw_selected_action_outline(self):
+        if self._selected_outline_item is not None:
+            try:
+                self.canvas.delete(self._selected_outline_item)
+            except Exception:
+                pass
+            self._selected_outline_item = None
+        if self.active_tool != "move":
+            return
+        action = self._get_selected_action()
+        if action is None:
+            return
+        bounds = self._action_bounds(action)
+        if bounds is None:
+            return
+        x0, y0, x1, y1 = bounds
+        self._selected_outline_item = self.canvas.create_rectangle(
+            x0, y0, x1, y1,
+            outline=HUD_ACTIVE,
+            width=2,
+            dash=(5, 3),
+        )
+
     def _finish_annotation(self, point):
         if self.drag_origin is None:
             return
@@ -961,6 +1163,7 @@ class ScreenshotOverlay(tk.Toplevel):
             return
 
         self.actions.append(action)
+        self.selected_action_index = len(self.actions) - 1
         self.redo_stack = []
         self._refresh_selection_display()
 
@@ -975,14 +1178,42 @@ class ScreenshotOverlay(tk.Toplevel):
             96,
         )
 
+    def _erase_at_point(self, point):
+        hit = self._hit_test_action(point)
+        if hit is None:
+            return False
+        removed = self.actions.pop(hit)
+        self.redo_stack.append(removed)
+        if self.selected_action_index == hit:
+            self.selected_action_index = None
+        elif self.selected_action_index is not None and self.selected_action_index > hit:
+            self.selected_action_index -= 1
+        self._refresh_selection_display()
+        return True
+
     def _on_press(self, event):
         point = self._canvas_point(event)
         if self.text_editor is not None:
             self._commit_text_editor()
         if self.selection_box is None or not self._point_in_selection(point):
             self._start_selection(point)
-        else:
-            self._start_annotation(point)
+            return
+        if self.active_tool == "eraser":
+            self.mode = "erase"
+            self._erase_at_point(point)
+            return
+        if self.active_tool == "move":
+            hit = self._hit_test_action(point)
+            self.selected_action_index = hit
+            if hit is not None:
+                self.mode = "move_action"
+                self._move_last_point = point
+            else:
+                self.mode = "ready"
+                self._move_last_point = None
+            self._refresh_selection_display()
+            return
+        self._start_annotation(point)
 
     def _on_drag(self, event):
         point = self._canvas_point(event)
@@ -990,6 +1221,18 @@ class ScreenshotOverlay(tk.Toplevel):
             self._update_selection(point)
         elif self.mode == "annotate":
             self._update_annotation(point)
+        elif self.mode == "erase":
+            self._erase_at_point(point)
+        elif self.mode == "move_action" and self._move_last_point is not None:
+            action = self._get_selected_action()
+            if action is not None:
+                clamped = self._clamp_to_selection(point)
+                dx = clamped[0] - self._move_last_point[0]
+                dy = clamped[1] - self._move_last_point[1]
+                if dx or dy:
+                    self._translate_action(action, dx, dy)
+                    self._move_last_point = clamped
+                    self._refresh_selection_display()
 
     def _on_release(self, event):
         point = self._canvas_point(event)
@@ -997,6 +1240,12 @@ class ScreenshotOverlay(tk.Toplevel):
             self._finish_selection(point)
         elif self.mode == "annotate":
             self._finish_annotation(point)
+        elif self.mode == "erase":
+            self.mode = "ready"
+        elif self.mode == "move_action":
+            self.mode = "ready"
+            self._move_last_point = None
+            self._refresh_selection_display()
 
     def reset_selection(self):
         self.mode = "select"
@@ -1097,13 +1346,25 @@ class ScreenshotOverlay(tk.Toplevel):
             messagebox.showerror("YScreenshot", f"Could not copy the screenshot:\n{exc}", parent=dialog_parent)
 
     def _restore_capture_privacy(self):
-        """Put app windows back into normal capture visibility."""
+        """Restore hidden app windows and normal capture visibility."""
         for widget in getattr(self, "_capture_privacy_targets", []) or []:
             try:
                 set_widget_capture_exclusion(widget, False)
             except Exception:
                 pass
         self._capture_privacy_targets = []
+        for win, prev_state in getattr(self, "_hidden_app_windows", []) or []:
+            try:
+                if win.winfo_exists():
+                    win.deiconify()
+                    if prev_state == "zoomed":
+                        try:
+                            win.state("zoomed")
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        self._hidden_app_windows = []
 
     def on_close(self):
         global screenshot_window

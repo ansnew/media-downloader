@@ -261,7 +261,17 @@ class YScreenRecorderOverlay(tk.Toplevel):
 
         super().__init__(parent)
         self._skip_auto_center = True
+        self.withdraw()
+        self.overrideredirect(True)
+        apply_window_icon(self, app_id="needyamin.media_downloader")
         self.parent_window = parent if isinstance(parent, (tk.Tk, tk.Toplevel)) else None
+
+        # Hide every app-owned window (including title bars and DWM frames)
+        # before taking the frozen desktop snapshot so the main GUI and any
+        # menu fade-out animation never appear in the overlay background.
+        self._overlay_privacy_targets = []
+        self._hidden_app_windows = []
+        self._hide_app_windows_for_capture()
 
         self.base_image, self.virtual_x, self.virtual_y, self.screen_width, self.screen_height = self._capture_screen()
         self.dimmed_image = Image.blend(
@@ -356,7 +366,6 @@ class YScreenRecorderOverlay(tk.Toplevel):
         self.canvas.pack(fill="both", expand=True)
         self.canvas.create_image(0, 0, anchor="nw", image=self.background_photo)
 
-        self._build_hint()
         self._build_controls()
         self._bind_events()
         self._update_last_clip_text()
@@ -370,10 +379,73 @@ class YScreenRecorderOverlay(tk.Toplevel):
         self.lift()
         self.focus_force()
 
+    def _hide_app_windows_for_capture(self):
+        """Withdraw all visible app windows so no GUI, title bar, or menu fade appears in the snapshot."""
+        seen = set()
+        roots = [w for w in (self._standalone_root, self.parent_window) if w is not None]
+        for app_root in roots:
+            try:
+                self._overlay_privacy_targets.extend(set_app_windows_capture_exclusion(app_root, True))
+            except Exception:
+                pass
+            candidates = [app_root]
+            try:
+                candidates.extend(app_root.winfo_children())
+            except Exception:
+                pass
+            for win in candidates:
+                if win is self or id(win) in seen:
+                    continue
+                if not isinstance(win, (tk.Tk, tk.Toplevel)):
+                    continue
+                seen.add(id(win))
+                try:
+                    if not win.winfo_exists():
+                        continue
+                    prev_state = str(win.state())
+                    if prev_state != "withdrawn":
+                        self._hidden_app_windows.append((win, prev_state))
+                        win.withdraw()
+                except Exception:
+                    pass
+        if self._hidden_app_windows:
+            try:
+                roots[0].update()
+            except Exception:
+                pass
+            # Wait past Windows' ~350 ms menu-selection fade animation so the
+            # clicked "Tools -> YScreenRecorder" menu strip is completely gone.
+            time.sleep(0.42)
+            try:
+                roots[0].update()
+            except Exception:
+                pass
+
+    def _restore_capture_privacy(self):
+        for widget in getattr(self, "_overlay_privacy_targets", []) or []:
+            try:
+                set_widget_capture_exclusion(widget, False)
+            except Exception:
+                pass
+        self._overlay_privacy_targets = []
+        for win, prev_state in getattr(self, "_hidden_app_windows", []) or []:
+            try:
+                if win.winfo_exists():
+                    win.deiconify()
+                    if prev_state == "zoomed":
+                        try:
+                            win.state("zoomed")
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        self._hidden_app_windows = []
+
     def _capture_screen(self):
         try:
             return capture_desktop_snapshot(self)
         except Exception as exc:
+            self._restore_capture_privacy()
             self.destroy()
             raise RuntimeError(f"Could not capture the screen: {exc}") from exc
 
@@ -1948,6 +2020,7 @@ class YScreenRecorderOverlay(tk.Toplevel):
         self._stop_tray_icon()
         self._stop_record_hotkey_listener()
         self._restore_after_recording()
+        self._restore_capture_privacy()
         self.destroy()
 
         if yscreenrecorder_window is self:
@@ -1974,6 +2047,7 @@ class YScreenRecorderOverlay(tk.Toplevel):
         self._stop_tray_icon()
         self._stop_record_hotkey_listener()
         self._restore_after_recording()
+        self._restore_capture_privacy()
         self._hide_recording_hud()
         try:
             self.destroy()

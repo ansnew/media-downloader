@@ -45,6 +45,7 @@ try:
     from desktop_tools.shared.resources import apply_window_icon, center_window, get_asset_path, get_project_root, get_user_data_dir
     from desktop_tools.app.hub import tool_actions as hub_tool_actions
     from desktop_tools.app.platform.hotkeys import (
+        AUDIO_CONVERTER_HOTKEY_ID,
         BG_REMOVER_HOTKEY_ID,
         BG_REMOVER_HOTKEY_MODIFIERS,
         BG_REMOVER_HOTKEY_VK,
@@ -53,6 +54,7 @@ try:
         CONVERTER_HOTKEY_MODIFIERS,
         CONVERTER_HOTKEY_VK,
         CONVERTER_HOTKEY_LABEL,
+        IMAGE_CONVERTER_HOTKEY_ID,
         SCREENRECORDER_HOTKEY_ID,
         SCREENRECORDER_HOTKEY_MODIFIERS,
         SCREENRECORDER_HOTKEY_VK,
@@ -67,6 +69,7 @@ try:
         SCREENSHOT_HOTKEY_LABEL,
         WM_HOTKEY,
         WM_QUIT,
+        parse_hotkey,
     )
     from desktop_tools.app.services.url_policy import get_blocked_domain
     from desktop_tools.app.config.runtime_flags import (
@@ -111,6 +114,8 @@ except Exception:
     MOD_SHIFT = 0x0004
     MOD_NOREPEAT = 0x4000
     CONVERTER_HOTKEY_ID = 0x5943
+    AUDIO_CONVERTER_HOTKEY_ID = 0x5944
+    IMAGE_CONVERTER_HOTKEY_ID = 0x5945
     CONVERTER_HOTKEY_MODIFIERS = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
     CONVERTER_HOTKEY_VK = ord("V")
     CONVERTER_HOTKEY_LABEL = "Ctrl+Shift+V"
@@ -130,6 +135,12 @@ except Exception:
     ANIKA_HOTKEY_MODIFIERS = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
     ANIKA_HOTKEY_VK = ord("U")
     ANIKA_HOTKEY_LABEL = "Ctrl+Shift+A"
+
+    def parse_hotkey(combo, fallback_label=""):
+        text = str(combo or fallback_label or "").strip()
+        if not text:
+            return 0, 0, ""
+        return MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, ord(text[-1].upper()), text
 
     pip_updater = None
     pip_updater_available = False
@@ -1583,6 +1594,8 @@ def collect_app_settings():
     settings['download_playlist'] = bool(download_playlist.get()) if 'download_playlist' in globals() else app_settings.get('download_playlist', False)
     settings['max_files'] = current_max_files_value()
     settings['auto_update_packages'] = bool(auto_update_packages_var.get()) if 'auto_update_packages_var' in globals() else app_settings.get('auto_update_packages', True)
+    if isinstance(app_settings.get('tool_hotkeys'), dict):
+        settings['tool_hotkeys'] = dict(app_settings['tool_hotkeys'])
     return settings
 
 def save_app_settings():
@@ -4940,17 +4953,358 @@ settings_menu.add_separator()
 settings_menu.add_command(label="Restore Default Settings", command=restore_default_settings)
 root.bind("<Control-comma>", lambda _event: open_settings_window())
 
+# Tools Menu + Customizable Tool Shortcuts
+_TOOL_SHORTCUT_SPECS = (
+    ("converter", "Video Converter", CONVERTER_HOTKEY_ID, CONVERTER_HOTKEY_LABEL),
+    ("audio_converter", "Audio Converter", AUDIO_CONVERTER_HOTKEY_ID, "Ctrl+Shift+M"),
+    ("image_converter", "Image Converter", IMAGE_CONVERTER_HOTKEY_ID, "Ctrl+Shift+I"),
+    ("background_remover", "BG Remover", BG_REMOVER_HOTKEY_ID, BG_REMOVER_HOTKEY_LABEL),
+    ("screenshot", "YScreenshot", SCREENSHOT_HOTKEY_ID, SCREENSHOT_HOTKEY_LABEL),
+    ("screen_recorder", "YScreenRecorder", SCREENRECORDER_HOTKEY_ID, SCREENRECORDER_HOTKEY_LABEL),
+    ("anika", "Anika", ANIKA_HOTKEY_ID, ANIKA_HOTKEY_LABEL),
+)
+_tool_shortcuts_window = None
+
+
+def get_tool_shortcuts() -> dict[str, str]:
+    """Return effective tool shortcut labels (persisted overrides over defaults)."""
+    saved = app_settings.get("tool_hotkeys")
+    saved_map = saved if isinstance(saved, dict) else {}
+    resolved: dict[str, str] = {}
+    for key, _name, _hid, default_combo in _TOOL_SHORTCUT_SPECS:
+        if key in saved_map:
+            raw = str(saved_map.get(key) or "").strip()
+            if not raw:
+                resolved[key] = ""
+            else:
+                _mods, _vk, label = parse_hotkey(raw, "")
+                resolved[key] = label
+        else:
+            resolved[key] = default_combo
+    return resolved
+
+
+def _refresh_tools_menu_accelerators():
+    """Update Tools menu accelerator labels to match active shortcuts."""
+    shortcuts = get_tool_shortcuts()
+    for _key, menu_label, _hid, _default in _TOOL_SHORTCUT_SPECS:
+        try:
+            idx = tools_menu.index(menu_label)
+            tools_menu.entryconfigure(idx, accelerator=shortcuts.get(_key, ""))
+        except Exception:
+            pass
+
+
+def _restart_global_hotkey_listener():
+    """Re-register global Windows hotkeys after shortcut changes."""
+    if not IS_WINDOWS:
+        return
+    stop_screenshot_hotkey_listener()
+
+    def _relaunch(attempts=0):
+        if screenshot_hotkey_thread is not None and screenshot_hotkey_thread.is_alive() and attempts < 20:
+            root.after(50, lambda: _relaunch(attempts + 1))
+            return
+        start_screenshot_hotkey_listener()
+
+    root.after(60, _relaunch)
+
+
+def open_tool_shortcuts_window(parent=None):
+    """Open a clean Tools → Shortcut Settings dialog with click-to-record."""
+    global _tool_shortcuts_window
+    owner = parent if (parent is not None and parent.winfo_exists()) else root
+
+    if _tool_shortcuts_window is not None and _tool_shortcuts_window.winfo_exists():
+        _tool_shortcuts_window.deiconify()
+        center_window(_tool_shortcuts_window, owner)
+        _tool_shortcuts_window.lift()
+        _tool_shortcuts_window.focus_force()
+        return _tool_shortcuts_window
+
+    win = tk.Toplevel(owner)
+    _tool_shortcuts_window = win
+    win.title("Tool Shortcuts")
+    win.configure(bg=THEME["bg"])
+    win.resizable(False, False)
+    win.transient(owner)
+    apply_window_icon(win, app_id="needyamin.media_downloader")
+
+    recording_state = {"key": None, "button": None}
+
+    def close_window(_event=None):
+        global _tool_shortcuts_window
+        try:
+            win.destroy()
+        except Exception:
+            pass
+        if _tool_shortcuts_window is win:
+            _tool_shortcuts_window = None
+
+    win.protocol("WM_DELETE_WINDOW", close_window)
+
+    outer = tk.Frame(win, bg=THEME["bg"], padx=20, pady=18)
+    outer.pack(fill="both", expand=True)
+
+    tk.Label(
+        outer,
+        text="Tool Shortcuts",
+        font=("Segoe UI", 16, "bold"),
+        bg=THEME["bg"],
+        fg=THEME["primary"],
+    ).pack(anchor="w")
+    tk.Label(
+        outer,
+        text="Click Record next to any tool, then press your preferred shortcut (e.g. Ctrl+Shift+K).",
+        font=("Segoe UI", 9),
+        bg=THEME["bg"],
+        fg=THEME["gray"],
+    ).pack(anchor="w", pady=(2, 14))
+
+    card = tk.Frame(
+        outer,
+        bg=THEME["light_gray"],
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
+        padx=14,
+        pady=12,
+    )
+    card.pack(fill="x")
+    card.grid_columnconfigure(1, weight=1)
+
+    current_shortcuts = get_tool_shortcuts()
+    shortcut_vars: dict[str, tk.StringVar] = {}
+    record_buttons: dict[str, tk.Button] = {}
+    note_var = tk.StringVar(value="Shortcuts work globally on Windows while Media Downloader is running.")
+
+    def _stop_recording():
+        prev_key = recording_state["key"]
+        if prev_key and prev_key in record_buttons:
+            try:
+                record_buttons[prev_key].configure(text="Record", bg="#ffffff", fg=THEME["fg"])
+            except Exception:
+                pass
+        recording_state["key"] = None
+        recording_state["button"] = None
+
+    def _start_recording(tool_key):
+        if recording_state["key"] == tool_key:
+            _stop_recording()
+            note_var.set("Recording cancelled.")
+            return
+        _stop_recording()
+        recording_state["key"] = tool_key
+        btn = record_buttons[tool_key]
+        recording_state["button"] = btn
+        btn.configure(text="Press keys...", bg=THEME["primary"], fg="#ffffff")
+        note_var.set("Press a key combination (Ctrl / Shift / Alt + letter, digit, or F1–F12). Press Esc to cancel.")
+        win.focus_force()
+
+    def _on_key_press(event):
+        active_key = recording_state["key"]
+        if not active_key:
+            if event.keysym == "Escape":
+                close_window()
+            return
+        keysym = str(event.keysym or "")
+        if keysym == "Escape":
+            _stop_recording()
+            note_var.set("Recording cancelled.")
+            return "break"
+        if keysym in {"Control_L", "Control_R", "Shift_L", "Shift_R", "Alt_L", "Alt_R", "Super_L", "Super_R", "Win_L", "Win_R"}:
+            return "break"
+
+        mods = []
+        if IS_WINDOWS:
+            try:
+                user32 = ctypes.windll.user32
+                if user32.GetAsyncKeyState(0x11) & 0x8000:  # VK_CONTROL
+                    mods.append("Ctrl")
+                if user32.GetAsyncKeyState(0x10) & 0x8000:  # VK_SHIFT
+                    mods.append("Shift")
+                if user32.GetAsyncKeyState(0x12) & 0x8000:  # VK_MENU (Alt)
+                    mods.append("Alt")
+            except Exception:
+                state = int(getattr(event, "state", 0) or 0)
+                if state & 0x0004:
+                    mods.append("Ctrl")
+                if state & 0x0001:
+                    mods.append("Shift")
+                if state & 0x20000:
+                    mods.append("Alt")
+        else:
+            state = int(getattr(event, "state", 0) or 0)
+            if state & 0x0004:
+                mods.append("Ctrl")
+            if state & 0x0001:
+                mods.append("Shift")
+            if state & 0x0008 or state & 0x20000:
+                mods.append("Alt")
+
+        key_token = ""
+        keycode = int(getattr(event, "keycode", 0) or 0)
+        upper_sym = keysym.upper()
+        if upper_sym.startswith("F") and upper_sym[1:].isdigit() and 1 <= int(upper_sym[1:]) <= 12:
+            key_token = upper_sym
+        elif IS_WINDOWS and 0x70 <= keycode <= 0x7B:
+            key_token = f"F{keycode - 0x70 + 1}"
+        elif IS_WINDOWS and (0x30 <= keycode <= 0x39 or 0x41 <= keycode <= 0x5A):
+            key_token = chr(keycode)
+        elif len(keysym) == 1 and keysym.isalnum():
+            key_token = upper_sym
+        else:
+            note_var.set("Press any letter (A–Z), number (0–9), or function key (F1–F12) with optional Ctrl/Shift/Alt.")
+            return "break"
+
+        if not mods and not (key_token.startswith("F") and len(key_token) >= 2):
+            note_var.set("Include Ctrl, Shift, or Alt with a letter/number (or press F1–F12 alone).")
+            return "break"
+
+        combo = "+".join([*mods, key_token]) if mods else key_token
+        _m, _vk, normalized_label = parse_hotkey(combo, "")
+        if not normalized_label:
+            note_var.set("Unsupported key combination.")
+            return "break"
+
+        shortcut_vars[active_key].set(normalized_label)
+        _stop_recording()
+        note_var.set(f"Captured {normalized_label}. Click Save to apply.")
+        return "break"
+
+    win.bind("<KeyPress>", _on_key_press)
+
+    def _small_btn(parent_widget, text, command, *, primary=False, width=None):
+        kwargs = {
+            "text": text,
+            "command": command,
+            "font": ("Segoe UI", 9, "bold" if primary else "normal"),
+            "bg": THEME["primary"] if primary else "#ffffff",
+            "fg": "#ffffff" if primary else THEME["fg"],
+            "activebackground": THEME["secondary"] if primary else THEME["border"],
+            "activeforeground": "#ffffff" if primary else THEME["fg"],
+            "relief": "flat",
+            "bd": 0,
+            "highlightthickness": 0 if primary else 1,
+            "highlightbackground": THEME["border"],
+            "padx": 10,
+            "pady": 5,
+            "cursor": "hand2",
+        }
+        if width is not None:
+            kwargs["width"] = width
+        return tk.Button(parent_widget, **kwargs)
+
+    for idx, (tool_key, tool_name, _hid, _default) in enumerate(_TOOL_SHORTCUT_SPECS):
+        pady_top = 0 if idx == 0 else 8
+        tk.Label(
+            card,
+            text=tool_name,
+            font=("Segoe UI", 9, "bold"),
+            bg=THEME["light_gray"],
+            fg=THEME["fg"],
+        ).grid(row=idx, column=0, sticky="w", padx=(0, 14), pady=(pady_top, 0))
+
+        var = tk.StringVar(value=current_shortcuts.get(tool_key, ""))
+        shortcut_vars[tool_key] = var
+        entry = tk.Entry(
+            card,
+            textvariable=var,
+            state="readonly",
+            readonlybackground="#ffffff",
+            fg=THEME["primary"],
+            font=("Consolas", 9, "bold"),
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=THEME["border"],
+            justify="center",
+            width=18,
+        )
+        entry.grid(row=idx, column=1, sticky="ew", padx=(0, 8), pady=(pady_top, 0), ipady=4)
+
+        rec_btn = _small_btn(card, "Record", lambda k=tool_key: _start_recording(k), width=11)
+        rec_btn.grid(row=idx, column=2, padx=(0, 6), pady=(pady_top, 0))
+        record_buttons[tool_key] = rec_btn
+
+        clr_btn = _small_btn(card, "Clear", lambda k=tool_key: (shortcut_vars[k].set(""), _stop_recording()), width=6)
+        clr_btn.grid(row=idx, column=3, pady=(pady_top, 0))
+
+    tk.Label(
+        outer,
+        textvariable=note_var,
+        font=("Segoe UI", 8),
+        bg=THEME["bg"],
+        fg=THEME["gray"],
+        wraplength=470,
+        justify="left",
+    ).pack(anchor="w", pady=(10, 0))
+
+    def _reset_defaults():
+        _stop_recording()
+        for tool_key, _name, _hid, default_combo in _TOOL_SHORTCUT_SPECS:
+            shortcut_vars[tool_key].set(default_combo)
+        note_var.set("Defaults loaded. Click Save to apply.")
+
+    def _save_shortcuts():
+        _stop_recording()
+        seen: dict[str, str] = {}
+        new_map: dict[str, str] = {}
+        for tool_key, tool_name, _hid, _default in _TOOL_SHORTCUT_SPECS:
+            raw = shortcut_vars[tool_key].get().strip()
+            if not raw:
+                new_map[tool_key] = ""
+                continue
+            _mods, _vk, label = parse_hotkey(raw, "")
+            if not label:
+                messagebox.showerror("Invalid Shortcut", f"Shortcut for {tool_name} is invalid.", parent=win)
+                return
+            lower_label = label.lower()
+            if lower_label in seen:
+                messagebox.showwarning(
+                    "Duplicate Shortcut",
+                    f"{label} is assigned to both {seen[lower_label]} and {tool_name}.\n\nPlease pick a unique shortcut for each tool.",
+                    parent=win,
+                )
+                return
+            seen[lower_label] = tool_name
+            new_map[tool_key] = label
+
+        app_settings["tool_hotkeys"] = new_map
+        save_app_settings()
+        _refresh_tools_menu_accelerators()
+        _restart_global_hotkey_listener()
+        log("Saved tool shortcut settings.")
+        close_window()
+
+    footer = tk.Frame(outer, bg=THEME["bg"])
+    footer.pack(fill="x", pady=(14, 0))
+    _small_btn(footer, "Reset Defaults", _reset_defaults).pack(side="left")
+    _small_btn(footer, "Save", _save_shortcuts, primary=True).pack(side="right", padx=(8, 0))
+    _small_btn(footer, "Cancel", close_window).pack(side="right")
+
+    win.update_idletasks()
+    w = max(520, win.winfo_reqwidth())
+    h = max(420, win.winfo_reqheight())
+    win.geometry(f"{w}x{h}")
+    center_window(win, owner)
+    win.lift()
+    win.focus_force()
+    return win
+
+
 # Tools Menu
+_initial_tool_shortcuts = get_tool_shortcuts()
 tools_menu = tk.Menu(menubar, tearoff=0)
 menubar.add_cascade(label="Tools", menu=tools_menu)
-tools_menu.add_command(label="Video Converter", accelerator=CONVERTER_HOTKEY_LABEL, command=open_converter)
-tools_menu.add_command(label="Audio Converter", command=open_audio_converter)
-tools_menu.add_command(label="Image Converter", command=open_image_converter)
-tools_menu.add_command(label="BG Remover", accelerator=BG_REMOVER_HOTKEY_LABEL, command=open_background_remover)
-tools_menu.add_command(label="YScreenshot", accelerator=SCREENSHOT_HOTKEY_LABEL, command=open_screenshot_studio)
-tools_menu.add_command(label="YScreenRecorder", accelerator=SCREENRECORDER_HOTKEY_LABEL, command=open_yscreenrecorder)
+tools_menu.add_command(label="Video Converter", accelerator=_initial_tool_shortcuts.get("converter", ""), command=open_converter)
+tools_menu.add_command(label="Audio Converter", accelerator=_initial_tool_shortcuts.get("audio_converter", ""), command=open_audio_converter)
+tools_menu.add_command(label="Image Converter", accelerator=_initial_tool_shortcuts.get("image_converter", ""), command=open_image_converter)
+tools_menu.add_command(label="BG Remover", accelerator=_initial_tool_shortcuts.get("background_remover", ""), command=open_background_remover)
+tools_menu.add_command(label="YScreenshot", accelerator=_initial_tool_shortcuts.get("screenshot", ""), command=open_screenshot_studio)
+tools_menu.add_command(label="YScreenRecorder", accelerator=_initial_tool_shortcuts.get("screen_recorder", ""), command=open_yscreenrecorder)
 tools_menu.add_separator()
-tools_menu.add_command(label="Anika", accelerator=ANIKA_HOTKEY_LABEL, command=open_anika)
+tools_menu.add_command(label="Anika", accelerator=_initial_tool_shortcuts.get("anika", ""), command=open_anika)
+tools_menu.add_separator()
+tools_menu.add_command(label="Shortcut Settings...", command=open_tool_shortcuts_window)
 
 # Help Menu
 help_menu = tk.Menu(menubar, tearoff=0)
@@ -5679,45 +6033,41 @@ def _run_screenshot_hotkey_listener():
     screenshot_hotkey_thread_id = int(kernel32.GetCurrentThreadId())
     message = wintypes.MSG()
 
+    shortcuts = get_tool_shortcuts()
+    dispatch_map = {
+        CONVERTER_HOTKEY_ID: trigger_converter,
+        AUDIO_CONVERTER_HOTKEY_ID: open_audio_converter,
+        IMAGE_CONVERTER_HOTKEY_ID: open_image_converter,
+        BG_REMOVER_HOTKEY_ID: trigger_background_remover,
+        SCREENSHOT_HOTKEY_ID: trigger_screenshot_studio,
+        SCREENRECORDER_HOTKEY_ID: trigger_yscreenrecorder,
+        ANIKA_HOTKEY_ID: trigger_anika,
+    }
+    registered_ids: list[int] = []
+
     try:
-        converter_registered = bool(user32.RegisterHotKey(None, CONVERTER_HOTKEY_ID, CONVERTER_HOTKEY_MODIFIERS, CONVERTER_HOTKEY_VK))
-        if not converter_registered:
-            log(f"Global converter hotkey unavailable: {CONVERTER_HOTKEY_LABEL}")
+        for tool_key, tool_name, hotkey_id, _default in _TOOL_SHORTCUT_SPECS:
+            combo = shortcuts.get(tool_key, "")
+            if not combo:
+                continue
+            mods, vk, label = parse_hotkey(combo, "")
+            if not vk or not label:
+                continue
+            ok = bool(user32.RegisterHotKey(None, hotkey_id, mods, vk))
+            if ok:
+                registered_ids.append(hotkey_id)
+                log(f"Global {tool_name} hotkey ready: {label}")
+            else:
+                log(f"Global {tool_name} hotkey unavailable: {label}")
 
-        background_remover_registered = bool(user32.RegisterHotKey(None, BG_REMOVER_HOTKEY_ID, BG_REMOVER_HOTKEY_MODIFIERS, BG_REMOVER_HOTKEY_VK))
-        if not background_remover_registered:
-            log(f"Global background remover hotkey unavailable: {BG_REMOVER_HOTKEY_LABEL}")
+        converter_hotkey_registered = CONVERTER_HOTKEY_ID in registered_ids
+        background_remover_hotkey_registered = BG_REMOVER_HOTKEY_ID in registered_ids
+        screenshot_hotkey_registered = SCREENSHOT_HOTKEY_ID in registered_ids
+        screenrecorder_hotkey_registered = SCREENRECORDER_HOTKEY_ID in registered_ids
+        anika_hotkey_registered = ANIKA_HOTKEY_ID in registered_ids
 
-        screenshot_registered = bool(user32.RegisterHotKey(None, SCREENSHOT_HOTKEY_ID, SCREENSHOT_HOTKEY_MODIFIERS, SCREENSHOT_HOTKEY_VK))
-        if not screenshot_registered:
-            log(f"Global screenshot hotkey unavailable: {SCREENSHOT_HOTKEY_LABEL}")
-
-        recorder_registered = bool(user32.RegisterHotKey(None, SCREENRECORDER_HOTKEY_ID, SCREENRECORDER_HOTKEY_MODIFIERS, SCREENRECORDER_HOTKEY_VK))
-        if not recorder_registered:
-            log(f"Global screen recorder hotkey unavailable: {SCREENRECORDER_HOTKEY_LABEL}")
-
-        anika_registered = bool(user32.RegisterHotKey(None, ANIKA_HOTKEY_ID, ANIKA_HOTKEY_MODIFIERS, ANIKA_HOTKEY_VK))
-        if not anika_registered:
-            log(f"Global Anika hotkey unavailable: {ANIKA_HOTKEY_LABEL}")
-
-        if not converter_registered and not background_remover_registered and not screenshot_registered and not recorder_registered and not anika_registered:
+        if not registered_ids:
             return
-
-        converter_hotkey_registered = converter_registered
-        background_remover_hotkey_registered = background_remover_registered
-        screenshot_hotkey_registered = screenshot_registered
-        screenrecorder_hotkey_registered = recorder_registered
-        anika_hotkey_registered = anika_registered
-        if converter_registered:
-            log(f"Global converter hotkey ready: {CONVERTER_HOTKEY_LABEL}")
-        if background_remover_registered:
-            log(f"Global background remover hotkey ready: {BG_REMOVER_HOTKEY_LABEL}")
-        if screenshot_registered:
-            log(f"Global screenshot hotkey ready: {SCREENSHOT_HOTKEY_LABEL}")
-        if recorder_registered:
-            log(f"Global screen recorder hotkey ready: {SCREENRECORDER_HOTKEY_LABEL}")
-        if anika_registered:
-            log(f"Global Anika hotkey ready: {ANIKA_HOTKEY_LABEL}")
 
         while True:
             result = user32.GetMessageW(ctypes.byref(message), None, 0, 0)
@@ -5727,42 +6077,15 @@ def _run_screenshot_hotkey_listener():
             if message.message == WM_HOTKEY:
                 try:
                     hotkey_id = int(message.wParam)
-                    if hotkey_id == CONVERTER_HOTKEY_ID:
-                        root.after(0, trigger_converter)
-                    elif hotkey_id == BG_REMOVER_HOTKEY_ID:
-                        root.after(0, trigger_background_remover)
-                    elif hotkey_id == SCREENSHOT_HOTKEY_ID:
-                        root.after(0, trigger_screenshot_studio)
-                    elif hotkey_id == SCREENRECORDER_HOTKEY_ID:
-                        root.after(0, trigger_yscreenrecorder)
-                    elif hotkey_id == ANIKA_HOTKEY_ID:
-                        root.after(0, trigger_anika)
+                    callback = dispatch_map.get(hotkey_id)
+                    if callback is not None:
+                        root.after(0, callback)
                 except Exception as exc:
                     log(f"Error opening desktop tool from hotkey: {exc}")
     finally:
-        if converter_hotkey_registered:
+        for hotkey_id in registered_ids:
             try:
-                user32.UnregisterHotKey(None, CONVERTER_HOTKEY_ID)
-            except Exception:
-                pass
-        if background_remover_hotkey_registered:
-            try:
-                user32.UnregisterHotKey(None, BG_REMOVER_HOTKEY_ID)
-            except Exception:
-                pass
-        if screenshot_hotkey_registered:
-            try:
-                user32.UnregisterHotKey(None, SCREENSHOT_HOTKEY_ID)
-            except Exception:
-                pass
-        if screenrecorder_hotkey_registered:
-            try:
-                user32.UnregisterHotKey(None, SCREENRECORDER_HOTKEY_ID)
-            except Exception:
-                pass
-        if anika_hotkey_registered:
-            try:
-                user32.UnregisterHotKey(None, ANIKA_HOTKEY_ID)
+                user32.UnregisterHotKey(None, hotkey_id)
             except Exception:
                 pass
         converter_hotkey_registered = False

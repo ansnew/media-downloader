@@ -20,6 +20,8 @@ MOD_ALT = 0x0001
 MOD_NOREPEAT = 0x4000
 
 CONVERTER_HOTKEY_ID = 0x5943
+AUDIO_CONVERTER_HOTKEY_ID = 0x5944
+IMAGE_CONVERTER_HOTKEY_ID = 0x5945
 BG_REMOVER_HOTKEY_ID = 0x5942
 SCREENSHOT_HOTKEY_ID = 0x594D
 SCREENRECORDER_HOTKEY_ID = 0x5952
@@ -27,18 +29,26 @@ ANIKA_HOTKEY_ID = 0x5955
 YSCREENRECORDER_FINISH_HOTKEY_ID = 0x5953
 YSCREENRECORDER_PAUSE_HOTKEY_ID = 0x5950
 
+_FUNCTION_KEY_VKS = {f"F{n}": 0x70 + (n - 1) for n in range(1, 13)}
+_VK_TO_FUNCTION_KEY = {vk: name for name, vk in _FUNCTION_KEY_VKS.items()}
 
-def _parse_hotkey(combo: str, fallback_label: str) -> tuple[int, int, str]:
-    """Parse hotkey combo text into Win32 modifiers, VK code, and label."""
+
+def parse_hotkey(combo: str, fallback_label: str = "") -> tuple[int, int, str]:
+    """Parse hotkey combo text into Win32 modifiers, VK code, and display label.
+
+    Returns ``(0, 0, "")`` when ``combo`` is empty and ``fallback_label`` is empty.
+    """
     if not isinstance(combo, str):
         combo = fallback_label
     normalized = combo.strip()
     if not normalized:
-        normalized = fallback_label
+        normalized = (fallback_label or "").strip()
+    if not normalized:
+        return 0, 0, ""
 
     parts = [part.strip() for part in normalized.replace(" ", "").split("+") if part.strip()]
     if not parts:
-        parts = fallback_label.replace(" ", "").split("+")
+        return 0, 0, ""
 
     modifiers = MOD_NOREPEAT
     key_part = parts[-1]
@@ -53,10 +63,23 @@ def _parse_hotkey(combo: str, fallback_label: str) -> tuple[int, int, str]:
         elif upper == "ALT":
             modifiers |= MOD_ALT
 
-    if len(key_part) == 1 and key_part.isprintable():
-        vk_code = ord(key_part.upper())
+    upper_key = key_part.upper()
+    if upper_key in _FUNCTION_KEY_VKS:
+        vk_code = _FUNCTION_KEY_VKS[upper_key]
+        key_label = upper_key
+    elif len(key_part) == 1 and key_part.isalnum():
+        vk_code = ord(upper_key)
+        key_label = upper_key
+    elif fallback_label:
+        fb_key = fallback_label.replace(" ", "").split("+")[-1].upper()
+        if fb_key in _FUNCTION_KEY_VKS:
+            vk_code = _FUNCTION_KEY_VKS[fb_key]
+            key_label = fb_key
+        else:
+            vk_code = ord(fb_key[-1])
+            key_label = chr(vk_code)
     else:
-        vk_code = ord(fallback_label[-1].upper())
+        return 0, 0, ""
 
     label_parts = []
     if modifiers & MOD_CONTROL:
@@ -65,9 +88,12 @@ def _parse_hotkey(combo: str, fallback_label: str) -> tuple[int, int, str]:
         label_parts.append("Shift")
     if modifiers & MOD_ALT:
         label_parts.append("Alt")
-    label_parts.append(chr(vk_code))
+    label_parts.append(key_label)
     label = "+".join(label_parts)
     return modifiers, vk_code, label
+
+
+_parse_hotkey = parse_hotkey
 
 
 CONVERTER_HOTKEY_MODIFIERS, CONVERTER_HOTKEY_VK, CONVERTER_HOTKEY_LABEL = _parse_hotkey(
