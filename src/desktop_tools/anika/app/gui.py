@@ -1030,6 +1030,44 @@ def show_timer_alert(pet, break_over=False, label=""):
     _show_alert(parent, pet, theme, accent, accent_hover, break_over=break_over, label=label)
 
 
+def _animate_window_in(window, duration_ms=280, steps=12):
+    """Fade a window in and glide it up a few pixels.
+
+    No focus is requested, so Windows never plays the focus/alert system
+    sound; the window simply settles onto the screen smoothly.
+    """
+    try:
+        window.update_idletasks()
+        width = window.winfo_width() or window.winfo_reqwidth()
+        height = window.winfo_height() or window.winfo_reqheight()
+        x = window.winfo_x()
+        y = window.winfo_y()
+        start_y = y + 16
+        delay = max(16, duration_ms // steps)
+
+        def _step(step):
+            if not window.winfo_exists():
+                return
+            t = min(1.0, step / steps)
+            try:
+                window.attributes("-alpha", t)
+                current_y = int(start_y + (y - start_y) * t)
+                window.geometry(f"{width}x{height}+{x}+{current_y}")
+            except Exception:
+                return
+            if step < steps:
+                window.after(delay, lambda: _step(step + 1))
+            else:
+                window.attributes("-alpha", 1.0)
+
+        _step(0)
+    except Exception:
+        try:
+            window.attributes("-alpha", 1.0)
+        except Exception:
+            pass
+
+
 def _show_alert(win, pet, theme, accent, accent_hover, break_over=False, label=""):
     alert = ctk.CTkToplevel(win)
     apply_app_icon(alert)
@@ -1037,9 +1075,10 @@ def _show_alert(win, pet, theme, accent, accent_hover, break_over=False, label="
     alert.geometry("300x150")
     alert.resizable(False, False)
     alert.attributes("-topmost", True)
+    alert.attributes("-alpha", 0.0)
     alert.configure(fg_color=theme["bg"])
     try:
-        alert.after_idle(lambda w=alert: center_app_window(w))
+        center_app_window(alert)
     except Exception:
         pass
 
@@ -1062,3 +1101,6 @@ def _show_alert(win, pet, theme, accent, accent_hover, break_over=False, label="
         command=lambda: [alert.destroy(), pet.set_state("idle")],
         **_primary_btn(theme, accent, accent_hover),
     ).pack(fill="x", padx=20, pady=(0, 16))
+
+    # Gentle fade + glide; the dialog never grabs focus, so no alert sound.
+    alert.after(60, lambda: _animate_window_in(alert))

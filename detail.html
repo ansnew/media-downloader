@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="How the Python app and the Rust port of Media Downloader fit together.">
+  <meta name="description" content="How the Python app of Media Downloader works.">
   <title>How this project works — Media Downloader</title>
   <link rel="icon" href="https://download.ansnew.com/favicon.ico" type="image/x-icon">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -42,55 +42,32 @@
   <div class="wrap">
     <nav><a href="README.md">← README</a> · <a href="privacy.html">Privacy</a></nav>
     <h1>How this project works</h1>
-    <p class="meta">Written 1 October 2026 · Media Downloader 3.0.0 · Python app and Rust port live side by side</p>
+    <p class="meta">Media Downloader 3.0.0 · Python desktop app</p>
 
     <div class="ok">
-      <strong>The window you start with <code>python run.py</code> is the original app.</strong>
+      <strong>The app is the Python program you start with <code>python run.py</code>.</strong>
       It is the full CustomTkinter / Tk program in <code>src/desktop_tools</code>. That is the GUI to use.
-    </div>
-    <div class="note">
-      <strong>The Rust program is a second app, not a replacement that took over Python.</strong>
-      <code>cargo run -p md-app</code> opens a different window (egui). Python does not call Rust, and Rust does not call Python. They only share settings and folders on disk.
     </div>
 
     <h2>Contents</h2>
     <div class="toc">
-      <a href="#start">How to start each app</a>
-      <a href="#what-happened">What was done, in order</a>
+      <a href="#start">How to start the app</a>
       <a href="#python">The Python app</a>
-      <a href="#rust">The Rust app</a>
-      <a href="#shared">What they share</a>
+      <a href="#stored">What the app stores</a>
       <a href="#tools">Tool by tool</a>
       <a href="#layout">Folder layout</a>
-      <a href="#removed">What was removed and what came back</a>
-      <a href="#limits">Limits of the Rust port</a>
     </div>
 
-    <h2 id="start">How to start each app</h2>
-    <p>From <code>Y:\Media-Downloader</code> in Git Bash or PowerShell.</p>
-    <h3>Original GUI</h3>
+    <h2 id="start">How to start the app</h2>
+    <p>From the project folder in PowerShell or a terminal:</p>
     <pre>python run.py</pre>
     <p><code>run.py</code> adds <code>src</code> to the Python path and calls <code>desktop_tools.tools.media_downloader.main.run_main_app</code>. That opens the hub you already know: downloads, converter, background remover, screenshot, recorder, and Anika.</p>
-    <p>The first launch failed with <code>ModuleNotFoundError: No module named 'PIL'</code>. Pillow and the other runtime packages from <code>src/desktop_tools/app/requirements.txt</code> were then installed into your user site-packages for Python 3.14: Pillow, pyperclip, pystray, validators, CustomTkinter, keyboard, yt-dlp, rembg, onnxruntime, and the libraries those pull in. <code>pywin32</code> and <code>requests</code> were already installed. After that, the import check printed <code>import ok</code>.</p>
-
-    <h3>Rust window</h3>
-    <pre>cargo run -p md-app</pre>
-    <p>Cargo reads <code>Cargo.toml</code> in this folder and builds <code>md-app</code>. The binary is <code>rust/target/debug/md-app.exe</code>. Anika, if you open it from that window, is a second executable, <code>anika</code>, built from <code>rust/crates/anika</code>.</p>
-    <p>When this command was run from Git Bash, Cargo compiled for about 25 seconds, printed <code>Media Downloader data directory: C:\Users\needy\AppData\Local\Media Downloader</code>, and the process ended with exit code 0. The window did not stay open in that session. A later direct start of <code>rust\target\debug\md-app.exe</code> stayed running. Use <code>python run.py</code> for the working GUI.</p>
-
-    <h2 id="what-happened">What was done, in order</h2>
-    <ol>
-      <li>The existing project was the Python desktop app. The request was to port it to Rust so the interface would use less time and memory, with egui / eframe as the toolkit.</li>
-      <li>yt-dlp was not rewritten in Rust. Both apps are meant to call the official yt-dlp program. FFmpeg stays an external program too. Background removal stays ONNX models, not a new image algorithm.</li>
-      <li>A Rust workspace was added under <code>rust/</code> with three crates: <code>md-core</code> (shared logic), <code>md-app</code> (the hub window), and <code>anika</code> (the assistant window). Packaging scripts download FFmpeg and yt-dlp into <code>rust/resources/bin</code> so a release build can ship them beside the exe. <strong>Check for updates</strong> in the Rust hub is supposed to replace those tools only when a newer release exists.</li>
-      <li>You asked to delete files the project no longer needed and to shorten the README. The Python tree was treated as leftover and deleted: <code>src/</code>, <code>run.py</code>, <code>blogger-theme.xml</code>, the old <code>release/</code> build output, and <code>.github/workflows/release.yml</code>. The README, <code>.gitignore</code>, and CI workflow were rewritten around Rust only. That was the break. The Python GUI was still the app you run.</li>
-      <li><code>cargo run -p md-app</code> failed at the repo root because <code>Cargo.toml</code> lived in <code>rust/</code>. The workspace manifest and <code>Cargo.lock</code> were moved to <code>Y:\Media-Downloader</code>. <code>.cargo/config.toml</code> keeps build output in <code>rust/target</code> so the installer script paths still match. <code>rust/packaging/build.ps1</code> now runs Cargo from the repo root.</li>
-      <li>After the Rust process exited straight back to the shell, <code>src/</code> and <code>run.py</code> were restored from git. <code>blogger-theme.xml</code> and <code>.github/workflows/release.yml</code> are still gone. The README is still the short one, with both start commands.</li>
-      <li>Python then stopped on the missing Pillow package. The runtime dependencies were installed, and <code>python run.py</code> is the command that opens your GUI.</li>
-    </ol>
+    <p>The runtime packages are listed in <code>src/desktop_tools/app/requirements.txt</code>: Pillow, pyperclip, pystray, validators, CustomTkinter, keyboard, yt-dlp, rembg, onnxruntime, and the libraries those pull in. Install them with:</p>
+    <pre>pip install -r src/desktop_tools/app/requirements.txt</pre>
+    <p><code>tkinter</code> ships with Python on Windows; on Linux install your distribution's python3-tk package.</p>
 
     <h2 id="python">The Python app</h2>
-    <p>Source is <code>src/desktop_tools</code>. The hub and tools are the Tk windows that were already in the repo. Dependencies are listed in <code>src/desktop_tools/app/requirements.txt</code>. There is no virtual environment in the repo; packages went into the per-user Python 3.14 install.</p>
+    <p>Source is <code>src/desktop_tools</code>. The hub and tools are Tk windows. Dependencies are listed in <code>src/desktop_tools/app/requirements.txt</code>. There is no virtual environment in the repo; packages go into your per-user Python install.</p>
     <ul>
       <li><code>app/media_download.py</code> — main download window, yt-dlp, and the direct-file queue</li>
       <li><code>app/ui/converter_app.py</code> — FFmpeg converter</li>
@@ -100,82 +77,39 @@
       <li><code>anika/</code> — the pet assistant, with the PNG sprites under <code>anika/resources</code></li>
       <li><code>shared/</code> — FFmpeg lookup, direct-download history, user-data paths</li>
     </ul>
-    <p>Python finds yt-dlp and FFmpeg the way it did before this work: installed tools, PATH, or copies it manages under your user data folder. It does not automatically use <code>rust/resources/bin</code>.</p>
+    <p>Python finds yt-dlp and FFmpeg the way it always has: installed tools, <code>PATH</code>, or copies it manages under your user data folder.</p>
 
-    <h2 id="rust">The Rust app</h2>
-    <p>Workspace version 3.0.0, edition 2021, MIT. Members:</p>
-    <table>
-      <tr><th>Crate</th><th>Role</th></tr>
-      <tr><td><code>md-core</code></td><td>Paths, <code>app_flags.json</code>, URL block list, direct downloads, yt-dlp process, FFmpeg, converter command, recorder command, ONNX background removal, update checks, Anika file format</td></tr>
-      <tr><td><code>md-app</code></td><td>egui hub: Downloads, Converter, BG Remover, Screenshot, Recorder, tray icon, global hotkeys</td></tr>
-      <tr><td><code>anika</code></td><td>Separate always-on-top window: break timer, Today tasks, workday timer</td></tr>
-    </table>
-    <p>GUI crates are egui and eframe 0.31. Other pieces: tray-icon, global-hotkey, rfd (file dialogs), arboard (clipboard), xcap (screen capture), reqwest, and ort 2.0.0-rc.10 for ONNX.</p>
-    <p>Bundled tools, when <code>rust/packaging/fetch-tools.ps1</code> has been run, sit in <code>rust/resources/bin</code>: <code>ffmpeg.exe</code>, <code>ffprobe.exe</code>, <code>yt-dlp.exe</code>, and <code>tool_versions.json</code>. That folder is gitignored because the binaries are large. The Rust app looks there while you develop, then beside <code>md-app.exe</code> in a release folder.</p>
-    <p>A Windows installer script is <code>rust/packaging/setup.iss</code> (Inno Setup). <code>rust/packaging/build.ps1</code> fetches the tools, runs <code>cargo build --release -p md-app -p anika</code>, and copies the exes plus FFmpeg and yt-dlp into <code>rust/dist</code>. GitHub CI (<code>.github/workflows/ci.yml</code>) runs <code>cargo test --workspace</code>. It no longer runs the old Python smoke checks.</p>
-
-    <h2 id="shared">What they share</h2>
-    <p>Same settings file in the repo: <code>app_flags.json</code> (version, hotkeys, blocked domains, download folder name). Same user data folder:</p>
+    <h2 id="stored">What the app stores</h2>
+    <p>Behavior flags live in <code>app_flags.json</code> in the repo (version, hotkeys, blocked domains, download folder name). Everything the app creates goes to one user data folder:</p>
     <ul>
       <li>Windows: <code>%LOCALAPPDATA%\Media Downloader</code></li>
       <li>Linux: <code>$XDG_DATA_HOME/Media Downloader</code> or <code>~/.local/share/Media Downloader</code></li>
     </ul>
-    <p>Inside that folder, both designs use the same names: <code>direct_download_history.json</code>, <code>ffmpeg/</code>, <code>yt-dlp/</code>, <code>rembg_models/</code>, and <code>anika/</code> (<code>config.json</code>, <code>todo.json</code>, <code>session.json</code>). Default downloads go to <code>Downloads\AnsNewTech Downloads</code>. Recordings use the <code>YScreenRecorder</code> folder name from the flags file.</p>
-    <p>History records were written so a file saved by one side can be read by the other. Opening both apps at once and downloading in both can still race on those files. Use one app at a time if you care about that queue.</p>
+    <p>Inside that folder: <code>direct_download_history.json</code>, <code>ffmpeg/</code>, <code>yt-dlp/</code>, <code>rembg_models/</code>, and <code>anika/</code> (<code>config.json</code>, <code>todo.json</code>, <code>session.json</code>). Default downloads go to <code>Downloads\AnsNewTech Downloads</code>. Recordings use the <code>YScreenRecorder</code> folder name from the flags file.</p>
 
     <h2 id="tools">Tool by tool</h2>
     <table>
-      <tr><th>Tool</th><th>Python</th><th>Rust</th></tr>
-      <tr><td>Site download</td><td>yt-dlp through the Python package</td><td>Spawns <code>yt-dlp.exe</code> with the same kind of arguments: info JSON, progress template, format, playlist limit, cancel by killing the process</td></tr>
-      <tr><td>Direct files</td><td>Queue with pause and resume, sidecars <code>*.part</code> and <code>*.part.json</code></td><td>Same history JSON and the same sidecar names. One direct download at a time</td></tr>
-      <tr><td>Converter</td><td>FFmpeg presets Fast copy, Balanced, High</td><td>Same presets: stream copy, CRF 22, CRF 18, and VP9 for webm</td></tr>
-      <tr><td>Background remover</td><td>rembg, with alpha matting</td><td>ONNX session in-process. Default model <code>u2net</code>. Premium models ask for a confirm checkbox. The mask is applied as alpha. rembg’s pymatting edge pass is not in the Rust path, so edges can differ</td></tr>
-      <tr><td>Screenshot</td><td>The existing capture window</td><td>Primary monitor via xcap, dimmed overlay, drag a region, save PNG or copy</td></tr>
-      <tr><td>Recorder</td><td>The existing region recorder</td><td>FFmpeg <code>ddagrab</code> then <code>gdigrab</code> on Windows. Pause ends a segment. Finish concatenates segments. Wayland recording is not implemented</td></tr>
-      <tr><td>Anika</td><td>Sprite window and the PNG set in <code>anika/resources</code></td><td>Separate process, same JSON settings and tasks, drawn with egui shapes. Closing the window hides it so the timer can keep running</td></tr>
+      <tr><th>Tool</th><th>How it works</th></tr>
+      <tr><td>Site download</td><td>yt-dlp through the Python package: info JSON, progress template, format, playlist limit, cancel by killing the process</td></tr>
+      <tr><td>Direct files</td><td>Queue with pause and resume, sidecars <code>*.part</code> and <code>*.part.json</code>. History is kept in <code>direct_download_history.json</code></td></tr>
+      <tr><td>Converter</td><td>FFmpeg presets Fast copy, Balanced, High</td></tr>
+      <tr><td>Background remover</td><td>rembg, with alpha matting. Default model <code>u2net</code>. Premium models ask for a confirm checkbox</td></tr>
+      <tr><td>Screenshot</td><td>Dimmed overlay, drag a region, save PNG or copy to clipboard</td></tr>
+      <tr><td>Recorder</td><td>FFmpeg region capture. Pause ends a segment. Finish concatenates segments</td></tr>
+      <tr><td>Anika</td><td>Sprite window and the PNG set in <code>anika/resources</code>, JSON settings and tasks</td></tr>
     </table>
-    <p>Rust hotkeys, from <code>app_flags.json</code>: Ctrl+Shift+V converter, B background remover, Y screenshot, R recorder, A Anika, P pause recording, S finish recording.</p>
+    <p>Hotkeys, from <code>app_flags.json</code>: Ctrl+Shift+V converter, B background remover, Y screenshot, R recorder, A Anika, P pause recording, S finish recording.</p>
 
     <h2 id="layout">Folder layout</h2>
-    <pre>Media-Downloader/
+    <pre>media-downloader/
   run.py                 Python launcher
   src/desktop_tools/     Python app
-  app_flags.json         Shared flags
-  Cargo.toml             Rust workspace (repo root)
-  Cargo.lock
-  .cargo/config.toml     Build output goes to rust/target
-  rust/crates/md-core/
-  rust/crates/md-app/
-  rust/crates/anika/
-  rust/packaging/        fetch-tools.ps1, build.ps1, setup.iss
-  rust/resources/bin/    ffmpeg, ffprobe, yt-dlp (local, not in git)
+  app_flags.json         Behavior flags
   privacy.html
   detail.html            this page
   README.md
   LICENSE</pre>
 
-    <h2 id="removed">What was removed and what came back</h2>
-    <table>
-      <tr><th>Path</th><th>Now</th></tr>
-      <tr><td><code>src/</code>, <code>run.py</code></td><td>Restored from git. This is your GUI</td></tr>
-      <tr><td><code>README.md</code></td><td>Replaced with a short page. The old long build and Store write-up is not what is on disk</td></tr>
-      <tr><td><code>.gitignore</code></td><td>Rewritten. Still ignores <code>rust/target</code>, <code>rust/resources/bin</code>, certs, and installer binaries</td></tr>
-      <tr><td><code>.github/workflows/ci.yml</code></td><td>Now <code>cargo test --workspace</code> on Windows</td></tr>
-      <tr><td><code>.github/workflows/release.yml</code></td><td>Still deleted. That file built the Python exe, AppImage, and Inno installer on version tags</td></tr>
-      <tr><td><code>blogger-theme.xml</code></td><td>Still deleted</td></tr>
-      <tr><td><code>release/</code>, <code>__pycache__</code></td><td>Deleted build output. They are generated again by a build or by Python</td></tr>
-      <tr><td><code>certs/</code>, <code>scripts/sign_windows.ps1</code></td><td>Left in place</td></tr>
-    </table>
-
-    <h2 id="limits">Limits of the Rust port</h2>
-    <ul>
-      <li>It is a second interface with the same jobs, not a line-by-line copy of the Python windows.</li>
-      <li>It does not start when you run <code>python run.py</code>, and the Python app does not embed it.</li>
-      <li>Background-removal edges can differ because the Rust path skips rembg alpha matting.</li>
-      <li>Rust Anika does not use the PNG sprites.</li>
-      <li>The published GitHub release workflow for the Python installer is not in the repo right now. The Rust installer script is only the Inno Setup file under <code>rust/packaging</code>.</li>
-      <li>From the Git Bash session, <code>cargo run -p md-app</code> returned to the prompt after printing the data folder. The Python command is the one that is keeping the GUI open.</li>
-    </ul>
     <p>License: <a href="LICENSE">MIT</a>. Privacy: <a href="privacy.html">privacy.html</a>. Author: <a href="https://github.com/needyamin">Md Yamin Hossain</a>.</p>
   </div>
 </body>

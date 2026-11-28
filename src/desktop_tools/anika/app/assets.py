@@ -47,7 +47,18 @@ class AssetManager:
 
         # Static dance pose (used as opening frame before cycle begins)
         self.image_files["dance_static"] = "dance.png"
-        
+
+        # Auto-discover any other PNGs in the resources folder (custom sprites).
+        # A file named name.png becomes key "name"; numbered frames such as
+        # name_0.png, name_1.png, ... load the same way, so new renders can be
+        # dropped in without code changes.
+        for entry in sorted(os.listdir(RESOURCES_DIR)):
+            stem, ext = os.path.splitext(entry)
+            if ext.lower() != ".png" or not stem:
+                continue
+            if stem not in self.image_files:
+                self.image_files[stem] = entry
+
         for key, filename in self.image_files.items():
             path = os.path.join(RESOURCES_DIR, filename)
             if os.path.exists(path):
@@ -114,6 +125,13 @@ class AssetManager:
         self.tk_images[cache_key] = tk_img
         
         return tk_img
+
+    def frame_count(self, prefix):
+        """Count loaded animation frames named prefix_0, prefix_1, ..."""
+        count = 0
+        while f"{prefix}_{count}" in self.raw_images:
+            count += 1
+        return count
 
     def clear_cache(self):
         self.tk_images.clear()

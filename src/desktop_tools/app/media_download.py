@@ -27,11 +27,6 @@ import io
 import traceback
 from datetime import datetime
 
-try:
-    import winreg
-except ImportError:
-    winreg = None
-
 APP_DIR = Path(__file__).resolve().parent
 try:
     from desktop_tools.app.app_windowing import ensure_src_on_path
@@ -101,6 +96,8 @@ try:
     from desktop_tools.shared.direct_download import DirectDownloadError
     from desktop_tools.shared.direct_download_manager import DirectDownloadManager
     from desktop_tools.shared.dependency_progress import DependencyProgressPanel, parse_progress_percent
+    from desktop_tools.shared import pip_updater
+    pip_updater_available = True
 except Exception:
     WM_HOTKEY = 0x0312
     WM_QUIT = 0x0012
@@ -127,6 +124,9 @@ except Exception:
     ANIKA_HOTKEY_MODIFIERS = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
     ANIKA_HOTKEY_VK = ord("U")
     ANIKA_HOTKEY_LABEL = "Ctrl+Shift+A"
+
+    pip_updater = None
+    pip_updater_available = False
 
     def apply_window_icon(window, app_id="needyamin.media_downloader"):
         return APP_DIR / "assets" / "needyamin.ico"
@@ -289,6 +289,14 @@ except Exception:
             raise RuntimeError("Desktop tool launchers are unavailable.")
 
         @staticmethod
+        def open_audio_converter(*, root, log, messagebox_module):
+            raise RuntimeError("Desktop tool launchers are unavailable.")
+
+        @staticmethod
+        def open_image_converter(*, root, log, messagebox_module):
+            raise RuntimeError("Desktop tool launchers are unavailable.")
+
+        @staticmethod
         def open_background_remover(*, root, log, messagebox_module):
             raise RuntimeError("Desktop tool launchers are unavailable.")
 
@@ -412,8 +420,10 @@ INSTALL_DIR = get_user_data_dir("Media Downloader")
 INSTALL_DIR.mkdir(parents=True, exist_ok=True)
 DIRECT_DOWNLOAD_HISTORY_FILE = INSTALL_DIR / "direct_download_history.json"
 
-# Persistent settings and output directories
-DEFAULT_DOWNLOADS_PATH = Path.home() / "Downloads" / DOWNLOAD_ROOT_DIRNAME
+# Persistent settings and output directories.
+# Downloads land straight in the Windows default Downloads folder (or any
+# folder the user chooses) — the app never invents its own subfolders.
+DEFAULT_DOWNLOADS_PATH = Path.home() / "Downloads"
 SETTINGS_FILE = INSTALL_DIR / "settings.json"
 VALID_VIDEO_QUALITIES = {"best", "1080", "720", "480", "360"}
 VALID_AUDIO_QUALITIES = {"320", "256", "192", "128", "96"}
@@ -448,6 +458,8 @@ ffmpeg_sync_thread = None
 ffmpeg_sync_lock = threading.Lock()
 app_update_thread = None
 app_update_lock = threading.Lock()
+pip_sync_thread = None
+pip_sync_lock = threading.Lock()
 early_log_queue = queue.Queue()
 loading_gif = None
 loading_label = None
@@ -472,6 +484,7 @@ def default_app_settings():
         'format': 'mp4',
         'download_playlist': False,
         'max_files': '100',
+        'auto_update_packages': True,
     }
 
 def normalize_bool(value):
@@ -490,14 +503,28 @@ def sanitize_max_files(value):
         return '100'
 
 def normalize_download_root(path_value):
-    """Return a valid download root path."""
+    """Return a valid download root path.
+
+    Old app defaults (a branded subfolder inside Downloads) migrate to the
+    plain Windows Downloads folder; anything the user chose is kept as-is.
+    Traversal segments (`..`) are collapsed by resolving, and non-absolute
+    or escaping paths are rejected in favor of the default folder.
+    """
     try:
         path = Path(path_value).expanduser() if path_value else DEFAULT_DOWNLOADS_PATH
     except Exception:
         return DEFAULT_DOWNLOADS_PATH
-    if path.name == "Yamin Downloader":
-        return path.parent / DOWNLOAD_ROOT_DIRNAME
-    return path
+    if path.name in {"Yamin Downloader", DOWNLOAD_ROOT_DIRNAME} and path.parent == Path.home() / "Downloads":
+        return Path.home() / "Downloads"
+    # Reject relative paths and any raw traversal segments outright; the
+    # folder picker always hands over absolute paths.
+    if not path.is_absolute() or ".." in path.parts:
+        return DEFAULT_DOWNLOADS_PATH
+    try:
+        resolved = path.resolve()
+    except Exception:
+        return DEFAULT_DOWNLOADS_PATH
+    return resolved
 
 def load_app_settings():
     """Load persisted settings from disk."""
@@ -529,14 +556,11 @@ def load_app_settings():
 
 app_settings = load_app_settings()
 downloads_path = normalize_download_root(app_settings.get('download_root'))
-video_output_dir = downloads_path / "video"
-audio_output_dir = downloads_path / "audio"
-playlist_output_dir = downloads_path / "playlists"
-direct_output_dir = downloads_path / "files"
-video_output_dir.mkdir(parents=True, exist_ok=True)
-audio_output_dir.mkdir(parents=True, exist_ok=True)
-playlist_output_dir.mkdir(parents=True, exist_ok=True)
-direct_output_dir.mkdir(parents=True, exist_ok=True)
+# All downloads save directly into the chosen folder — no app-made subfolders.
+video_output_dir = downloads_path
+audio_output_dir = downloads_path
+playlist_output_dir = downloads_path
+direct_output_dir = downloads_path
 
 quality_settings = {
     'video_quality': app_settings['video_quality'],  # best, 1080p, 720p, 480p, 360p
@@ -660,57 +684,6 @@ def create_progress_hook():
                 log(f"Download error: {error_msg}")
     
     return progress_hook
-
-def is_auto_start_enabled():
-    """Check if the application is set to start with Windows"""
-    if not IS_WINDOWS or winreg is None:
-        return False
-    try:
-        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ)
-        try:
-            winreg.QueryValueEx(key, "Video Downloader")
-            return True
-        except OSError:
-            return False
-        finally:
-            key.Close()
-    except Exception as e:
-        print(f"Error checking auto-start: {e}")
-        return False
-
-
-auto_start_enabled = is_auto_start_enabled()
-
-def toggle_auto_start():
-    """Toggle auto-start with Windows"""
-    global auto_start_enabled
-    if not IS_WINDOWS or winreg is None:
-        auto_start_enabled = False
-        if 'auto_start_var' in globals():
-            auto_start_var.set(False)
-        messagebox.showinfo("Not Supported", "Auto-start is available on Windows only.")
-        return
-    try:
-        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
-        if auto_start_var.get():
-            # Get the path to the Python executable and the script
-            python_path = sys.executable
-            script_path = os.path.abspath(__file__)
-            # Create the command to run the script
-            command = f'"{python_path}" "{script_path}"'
-            winreg.SetValueEx(key, "Video Downloader", 0, winreg.REG_SZ, command)
-            print("Auto-start enabled")
-        else:
-            try:
-                winreg.DeleteValue(key, "Video Downloader")
-                print("Auto-start disabled")
-            except OSError:
-                pass
-        key.Close()
-        auto_start_enabled = bool(auto_start_var.get())
-    except Exception as e:
-        print(f"Error toggling auto-start: {e}")
-        auto_start_enabled = is_auto_start_enabled()
 
 def is_packaged_runtime():
     """Return True when running as a packaged Windows executable (PyInstaller)."""
@@ -1393,20 +1366,17 @@ audio_quality_var = tk.StringVar(value=quality_settings['audio_quality'])
 format_var = tk.StringVar(value=quality_settings['format'])
 download_path_var = tk.StringVar(value=str(downloads_path))
 
-# Create auto-start variable
-auto_start_var = tk.BooleanVar(value=auto_start_enabled)
-
 def refresh_output_directories(selected_root=None):
-    """Refresh all output directory paths."""
+    """Point every download type at the chosen folder (no subfolders)."""
     global downloads_path, video_output_dir, audio_output_dir, playlist_output_dir, direct_output_dir
 
     if selected_root is not None:
         downloads_path = normalize_download_root(selected_root)
 
-    video_output_dir = downloads_path / "video"
-    audio_output_dir = downloads_path / "audio"
-    playlist_output_dir = downloads_path / "playlists"
-    direct_output_dir = downloads_path / "files"
+    video_output_dir = downloads_path
+    audio_output_dir = downloads_path
+    playlist_output_dir = downloads_path
+    direct_output_dir = downloads_path
 
 def current_max_files_value():
     """Read the current max-files value from the UI or saved settings."""
@@ -1524,6 +1494,7 @@ def collect_app_settings():
     settings['format'] = format_var.get() if 'format_var' in globals() else quality_settings['format']
     settings['download_playlist'] = bool(download_playlist.get()) if 'download_playlist' in globals() else app_settings.get('download_playlist', False)
     settings['max_files'] = current_max_files_value()
+    settings['auto_update_packages'] = bool(auto_update_packages_var.get()) if 'auto_update_packages_var' in globals() else app_settings.get('auto_update_packages', True)
     return settings
 
 def save_app_settings():
@@ -1825,6 +1796,24 @@ def show_about_window():
 def open_converter():
     """Open the converter from the downloader menu bar."""
     hub_tool_actions.open_converter(
+        root=root,
+        log=log,
+        messagebox_module=messagebox,
+        default_output_dir=str(downloads_path),
+    )
+
+def open_audio_converter():
+    """Open the audio converter from the downloader menu bar."""
+    hub_tool_actions.open_audio_converter(
+        root=root,
+        log=log,
+        messagebox_module=messagebox,
+        default_output_dir=str(downloads_path),
+    )
+
+def open_image_converter():
+    """Open the image converter from the downloader menu bar."""
+    hub_tool_actions.open_image_converter(
         root=root,
         log=log,
         messagebox_module=messagebox,
@@ -2844,7 +2833,6 @@ def build_background_update_script(installer_path):
     """Create a helper script that installs an update after the app exits."""
     update_dir = get_app_update_dir()
     script_path = update_dir / f"install_update_{int(time.time())}.cmd"
-    installer_log_path = update_dir / "installer-update.log"
     current_pid = os.getpid()
     current_executable = Path(sys.executable).resolve()
 
@@ -2854,7 +2842,6 @@ def build_background_update_script(installer_path):
         f'set "APP_PID={current_pid}"',
         f'set "INSTALLER={installer_path}"',
         f'set "TARGET_EXE={current_executable}"',
-        f'set "INSTALL_LOG={installer_log_path}"',
         "",
         ":wait_for_app_exit",
         'tasklist /FI "PID eq %APP_PID%" 2>NUL | find "%APP_PID%" >NUL',
@@ -2863,7 +2850,9 @@ def build_background_update_script(installer_path):
         "  goto wait_for_app_exit",
         ")",
         "",
-        'start /wait "" "%INSTALLER%" /SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="%INSTALL_LOG%"',
+        # NSIS silent install: the installer closes running app instances
+        # itself and remembers the previous install directory.
+        'start /wait "" "%INSTALLER%" /S',
         'if exist "%TARGET_EXE%" start "" "%TARGET_EXE%"',
         'del "%INSTALLER%" >NUL 2>&1',
         'del "%~f0" >NUL 2>&1',
@@ -3504,6 +3493,118 @@ def force_install_or_update_ffmpeg():
         )
 
 
+# ─── Library auto-update (yt-dlp / Pillow / rembg) ────────────────────
+
+def run_pip_library_sync(force_update=False, user_initiated=False):
+    """Background worker: update managed libraries, rolling back bad updates."""
+    job_id = "pip-update"
+    try:
+        if user_initiated:
+            begin_dep_job(job_id, "Library update", "Updating yt-dlp, Pillow and rembg...", indeterminate=True)
+        else:
+            set_status_threadsafe("Checking library updates in background...")
+
+        summary = pip_updater.run_library_sync(force=force_update, log=log)
+        if not summary.get("ran"):
+            set_status_threadsafe("Ready to download")
+            return
+
+        results = summary.get("results", [])
+        updated = [item for item in results if item.get("action") == "updated"]
+        repaired = [item for item in results if item.get("action") in ("rolled_back", "broken", "restored")]
+
+        if updated or repaired:
+            parts = []
+            for item in updated:
+                parts.append(f"{item['pip']} {item.get('from') or '?'} -> {item.get('to')}")
+            for item in repaired:
+                parts.append(f"{item['pip']} restored to {item.get('to') or 'previous version'}")
+            set_status_threadsafe("Libraries updated" if updated else "Library update rolled back")
+            app_update_log("Library sync: " + ", ".join(parts))
+            if user_initiated:
+                show_info_threadsafe(
+                    "Libraries",
+                    "Managed libraries processed:\n\n"
+                    + "\n".join(parts)
+                    + "\n\nUpdates fully apply after restarting the app.",
+                )
+        else:
+            set_status_threadsafe("Ready to download")
+            if user_initiated:
+                show_info_threadsafe(
+                    "Libraries",
+                    "yt-dlp, Pillow and rembg are already on the latest versions.",
+                )
+    except Exception as exc:
+        log(f"[Lib Update] Unexpected error: {exc}")
+        set_status_threadsafe("Error: library update failed")
+        if user_initiated:
+            show_error_threadsafe("Libraries", f"Library update failed:\n\n{exc}")
+    finally:
+        end_dep_job(job_id)
+
+
+def start_pip_background_sync(force_update=False, user_initiated=False):
+    """Start a single library-update worker if none is already running."""
+    global pip_sync_thread
+
+    if not pip_updater_available:
+        if user_initiated:
+            log("Library updater is unavailable in this runtime.")
+        return False
+    if is_packaged_runtime():
+        # Frozen executables cannot pip-update their bundled packages.
+        if user_initiated:
+            messagebox.showinfo(
+                "Libraries",
+                "Library updates apply to the source version of the app.\n\n"
+                "The packaged build bundles its libraries at build time.",
+            )
+        return False
+    if not user_initiated:
+        if not bool(app_settings.get('auto_update_packages', True)):
+            return False
+        if is_site_download_running():
+            return False
+
+    with pip_sync_lock:
+        if pip_sync_thread is not None and pip_sync_thread.is_alive():
+            if user_initiated:
+                log("Library update is already running in background.")
+                set_status_threadsafe("Library update already running...")
+            return False
+
+        pip_sync_thread = threading.Thread(
+            target=run_pip_library_sync,
+            kwargs={"force_update": force_update, "user_initiated": user_initiated},
+            daemon=True,
+        )
+        pip_sync_thread.start()
+        return True
+
+
+def update_libraries_now():
+    """Manual 'update now' entry point from the Settings menu."""
+    save_app_settings()
+    started = start_pip_background_sync(force_update=True, user_initiated=True)
+    if started:
+        messagebox.showinfo(
+            "Libraries",
+            "yt-dlp, Pillow and rembg update started in the background.\n\n"
+            "If an update breaks a library, the previous working version\n"
+            "is restored automatically.",
+        )
+
+
+def toggle_auto_update_packages():
+    """Persist the auto-update checkbox state immediately."""
+    save_app_settings()
+    if bool(app_settings.get('auto_update_packages', True)):
+        log("Automatic library updates enabled.")
+    else:
+        log("Automatic library updates disabled.")
+
+
 _ffmpeg_settings_window = None
 
 
@@ -3768,18 +3869,12 @@ menubar.add_cascade(label="File", menu=file_menu)
 file_menu.add_command(label="Open Folder", command=open_download_folder)
 file_menu.add_command(label="Choose Folder", command=choose_download_folder)
 file_menu.add_separator()
-file_menu.add_checkbutton(
-    label="Auto-start",
-    variable=auto_start_var,
-    command=toggle_auto_start,
-    state='normal' if IS_WINDOWS else 'disabled'
-)
-file_menu.add_separator()
 file_menu.add_command(label="Exit", command=lambda: exit_application())
 
 # Settings Menu
 settings_menu = tk.Menu(menubar, tearoff=0)
 menubar.add_cascade(label="Settings", menu=settings_menu)
+settings_menu.add_separator()
 
 # Video Quality Submenu
 video_quality_menu = tk.Menu(settings_menu, tearoff=0)
@@ -3806,6 +3901,14 @@ format_menu.add_radiobutton(label="MP4", variable=format_var, value='mp4', comma
 format_menu.add_radiobutton(label="WebM", variable=format_var, value='webm', command=lambda: on_format_change())
 format_menu.add_radiobutton(label="MKV", variable=format_var, value='mkv', command=lambda: on_format_change())
 settings_menu.add_separator()
+auto_update_packages_var = tk.BooleanVar(value=bool(app_settings.get('auto_update_packages', True)))
+settings_menu.add_checkbutton(
+    label="Auto-update yt-dlp, Pillow & rembg",
+    variable=auto_update_packages_var,
+    command=toggle_auto_update_packages,
+)
+settings_menu.add_command(label="Update yt-dlp & libraries now", command=update_libraries_now)
+settings_menu.add_separator()
 settings_menu.add_command(label="FFmpeg...", command=open_ffmpeg_settings)
 settings_menu.add_command(label="Restore Default Settings", command=restore_default_settings)
 
@@ -3813,6 +3916,8 @@ settings_menu.add_command(label="Restore Default Settings", command=restore_defa
 tools_menu = tk.Menu(menubar, tearoff=0)
 menubar.add_cascade(label="Tools", menu=tools_menu)
 tools_menu.add_command(label="Video Converter", accelerator=CONVERTER_HOTKEY_LABEL, command=open_converter)
+tools_menu.add_command(label="Audio Converter", command=open_audio_converter)
+tools_menu.add_command(label="Image Converter", command=open_image_converter)
 tools_menu.add_command(label="BG Remover", accelerator=BG_REMOVER_HOTKEY_LABEL, command=open_background_remover)
 tools_menu.add_command(label="YScreenshot", accelerator=SCREENSHOT_HOTKEY_LABEL, command=open_screenshot_studio)
 tools_menu.add_command(label="YScreenRecorder", accelerator=SCREENRECORDER_HOTKEY_LABEL, command=open_yscreenrecorder)
@@ -4438,84 +4543,53 @@ def initialize_ffmpeg():
     start_ffmpeg_background_sync(force_update=False, user_initiated=False)
 
 def verify_output_directories():
-    """Verify that output directories exist and create them if they don't."""
-    try:
-        debug_log("Verifying output directories.")
-        print("\n=== VERIFYING OUTPUT DIRECTORIES ===")
-        
-        # Check for invalid characters in paths (Windows restrictions)
-        invalid_chars = {'<', '>', ':', '"', '/', '\\', '|', '?', '*'}
-        for path in [downloads_path, video_output_dir, audio_output_dir, playlist_output_dir, direct_output_dir]:
-            path_str = str(path)
-            print(f"Checking path: {path_str}")
-            
-            # Skip the drive anchor so normal Windows paths like C:\ don't trigger false warnings.
-            has_invalid = False
-            path_obj = Path(path)
-            for part in path_obj.parts:
-                if part in {path_obj.anchor, path_obj.drive}:
-                    continue
-                if any(char in part for char in invalid_chars):
-                    has_invalid = True
-                    break
-            if has_invalid:
-                print(f"WARNING: Path contains invalid characters: {path_str}")
-            
-            # Check for long path issues (Windows MAX_PATH is 260 chars)
-            if len(path_str) > 240:  # Leave some room for filenames
-                print(f"WARNING: Path is very long ({len(path_str)} chars): {path_str}")
-        
-        # Ensure the main download directory exists
-        if not downloads_path.exists():
-            debug_log(f"Creating main download directory: {downloads_path}")
-            print(f"Creating main download directory: {downloads_path}")
-            downloads_path.mkdir(parents=True, exist_ok=True)
-        
-        # Ensure the video directory exists
-        if not video_output_dir.exists():
-            debug_log(f"Creating video output directory: {video_output_dir}")
-            print(f"Creating video output directory: {video_output_dir}")
-            video_output_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Ensure the audio directory exists
-        if not audio_output_dir.exists():
-            debug_log(f"Creating audio output directory: {audio_output_dir}")
-            print(f"Creating audio output directory: {audio_output_dir}")
-            audio_output_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Ensure the playlist directory exists
-        if not playlist_output_dir.exists():
-            debug_log(f"Creating playlist output directory: {playlist_output_dir}")
-            print(f"Creating playlist output directory: {playlist_output_dir}")
-            playlist_output_dir.mkdir(parents=True, exist_ok=True)
+    """Ensure the download folder exists (created only when missing).
 
-        # Ensure the direct-download directory exists
-        if not direct_output_dir.exists():
-            debug_log(f"Creating direct output directory: {direct_output_dir}")
-            print(f"Creating direct output directory: {direct_output_dir}")
-            direct_output_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Test write permissions
+    All downloads save straight into that one folder — the app never
+    creates its own subfolders.
+    """
+    try:
+        debug_log("Verifying output directory.")
+        print("\n=== VERIFYING OUTPUT DIRECTORY ===")
+
+        # Check for invalid characters in the path (Windows restrictions)
+        invalid_chars = {'<', '>', ':', '"', '/', '\\', '|', '?', '*'}
+        path_str = str(downloads_path)
+        path_obj = Path(downloads_path)
+        for part in path_obj.parts:
+            if part in {path_obj.anchor, path_obj.drive}:
+                continue
+            if any(char in part for char in invalid_chars):
+                print(f"WARNING: Path contains invalid characters: {path_str}")
+                break
+        if len(path_str) > 240:  # Leave some room for filenames
+            print(f"WARNING: Path is very long ({len(path_str)} chars): {path_str}")
+
+        # Create the folder only when it does not exist yet, and only for
+        # paths free of traversal segments.
+        if ".." in Path(downloads_path).parts:
+            raise ValueError(f"Download folder must not contain traversal segments: {downloads_path}")
+        if not downloads_path.exists():
+            print(f"Creating download folder: {downloads_path}")
+            downloads_path.mkdir(parents=True, exist_ok=True)
+
+        # Test write permissions using a resolved, containment-checked path.
         try:
-            print("Testing write permissions...")
-            test_files = []
-            for dir_path in [video_output_dir, audio_output_dir, playlist_output_dir]:
-                test_file = dir_path / "write_test.tmp"
-                test_files.append(test_file)
-                with open(test_file, 'w') as f:
-                    f.write("write test")
-            
-            # Cleanup test files
-            for test_file in test_files:
-                if test_file.exists():
-                    test_file.unlink()
-            print("All directories are writable")
+            resolved_dir = Path(downloads_path).resolve()
+            test_file = (resolved_dir / "write_test.tmp").resolve()
+            if ".." in test_file.parts or resolved_dir not in test_file.parents:
+                raise ValueError(f"Write test path escaped the download folder: {test_file}")
+            with open(test_file, 'w') as f:
+                f.write("write test")
+            if test_file.exists():
+                test_file.unlink()
+            print("Download folder is writable")
         except Exception as e:
             print(f"WARNING: Write permission test failed: {e}")
             print(traceback.format_exc())
             # Continue anyway, might still work
-        
-        debug_log("Output directories verified and created if needed.")
+
+        debug_log("Output directory verified and created if needed.")
         print("Output directory verification complete")
         return True
     except Exception as e:
@@ -4997,14 +5071,6 @@ def tray_run_ui_action(callback, *args, refresh_menu=False):
 
     root.after(0, _run)
 
-def tray_toggle_auto_start(icon=None, menu_item=None):
-    """Toggle auto-start from the tray menu."""
-    def _apply():
-        auto_start_var.set(not auto_start_var.get())
-        toggle_auto_start()
-
-    tray_run_ui_action(_apply, refresh_menu=True)
-
 def tray_set_video_quality(value):
     """Create a tray callback for video quality selection."""
     def _handler(icon=None, menu_item=None):
@@ -5042,7 +5108,6 @@ def build_tray_menu():
         item('File', pystray.Menu(
             item('Open Folder', lambda icon=None, menu_item=None: tray_run_ui_action(open_download_folder)),
             item('Choose Folder', lambda icon=None, menu_item=None: tray_run_ui_action(choose_download_folder)),
-            item('Auto-start', tray_toggle_auto_start, checked=lambda menu_item: bool(auto_start_enabled)),
         )),
         item('Settings', pystray.Menu(
             item('Video Quality', pystray.Menu(
@@ -5069,6 +5134,8 @@ def build_tray_menu():
         )),
         item('Tools', pystray.Menu(
             item('Video Converter', lambda icon=None, menu_item=None: tray_run_ui_action(open_converter)),
+            item('Audio Converter', lambda icon=None, menu_item=None: tray_run_ui_action(open_audio_converter)),
+            item('Image Converter', lambda icon=None, menu_item=None: tray_run_ui_action(open_image_converter)),
             item('BG Remover', lambda icon=None, menu_item=None: tray_run_ui_action(open_background_remover)),
             item('YScreenshot', lambda icon=None, menu_item=None: tray_run_ui_action(open_screenshot_studio)),
             item('YScreenRecorder', lambda icon=None, menu_item=None: tray_run_ui_action(open_yscreenrecorder)),
@@ -5846,6 +5913,9 @@ if __name__ == "__main__":
     try:
         # Check for updates on startup in the background
         start_app_update_check(user_initiated=False)
+
+        # Keep yt-dlp / Pillow / rembg current (source runtimes only)
+        start_pip_background_sync(user_initiated=False)
 
         create_tray_icon()
         start_screenshot_hotkey_listener()

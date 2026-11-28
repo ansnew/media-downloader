@@ -19,6 +19,7 @@ class Particle:
         self.rotation = random.uniform(0, 360)
         self.rot_speed = random.uniform(-5, 5)
         self.is_rain = False  # explicit flag instead of colour check
+        self.float_up = False  # stars that drift upward instead of falling
 
         # Create canvas item
         self.canvas_id = None
@@ -77,6 +78,16 @@ class Particle:
                 self.x - hs, self.y - hs, self.x + hs, self.y + hs,
                 fill=self.color, outline=""
             )
+        elif self.shape_type == "confetti":
+            self.canvas_id = self.canvas.create_polygon(
+                self._confetti_pts(self.size), fill=self.color, outline=""
+            )
+        elif self.shape_type == "ripple":
+            # Expanding soft ring (outline only)
+            self.canvas_id = self.canvas.create_oval(
+                self.x - hs, self.y - hs, self.x + hs, self.y + hs,
+                outline=self.color, width=2, fill=""
+            )
 
     def _draw_star(self, size):
         hs = size / 2
@@ -94,6 +105,18 @@ class Particle:
 
     def _lightning_pts(self, x, y, size):
         return [x, y - size, x + size * 0.4, y, x, y + size]
+
+    def _confetti_pts(self, size):
+        """Rotated rectangle polygon so confetti visibly tumbles."""
+        rad = math.radians(self.rotation)
+        w = size * 0.6
+        h = size * 0.35
+        cos_r, sin_r = math.cos(rad), math.sin(rad)
+        pts = []
+        for ox, oy in ((-w, -h), (w, -h), (w, h), (-w, h)):
+            pts.append(self.x + ox * cos_r - oy * sin_r)
+            pts.append(self.y + ox * sin_r + oy * cos_r)
+        return pts
 
     def _brighten(self, hex_color):
         """Returns a slightly brighter version of a hex color."""
@@ -117,6 +140,12 @@ class Particle:
             self.vx += math.sin(self.life * 0.2) * 0.08
         elif self.is_rain:
             self.vy += 0.2   # Rain falls
+        elif self.float_up:
+            self.vy -= 0.05   # Gentle rise with swirl (spell stars)
+            self.vx += math.sin(self.life * 0.25) * 0.12
+        elif self.shape_type == "confetti":
+            self.vy += 0.08   # Gentle fall
+            self.vx += math.sin(self.life * 0.15) * 0.15
         elif self.shape_type == "fairy":
             self.vx += math.sin(self.life * 0.3) * 0.12
             self.vy -= 0.03   # Slowly float up
@@ -169,6 +198,16 @@ class Particle:
             elif self.shape_type == "lightning":
                 pts = self._lightning_pts(self.x, self.y, curr_size)
                 self.canvas.coords(self.canvas_id, *pts)
+            elif self.shape_type == "confetti":
+                self.canvas.coords(self.canvas_id, *self._confetti_pts(curr_size))
+            elif self.shape_type == "ripple":
+                # Expands as it fades instead of shrinking
+                grow = self.size * (1.0 + (1.0 - ratio) * 2.5)
+                ghs = grow / 2
+                self.canvas.coords(
+                    self.canvas_id,
+                    self.x - ghs, self.y - ghs, self.x + ghs, self.y + ghs
+                )
 
     def destroy(self):
         if self.canvas_id:
@@ -388,6 +427,69 @@ class ParticleSystem:
             life = random.randint(20, 35)
             self.particles.append(Particle(
                 self.canvas, px, py, vx, vy, color, size, "fairy", max_life=life
+            ))
+
+    def add_confetti(self, x, y, count=14):
+        """Multicolor confetti tumbling down (party mode)."""
+        colors = [
+            "#ff5f6d", "#ffc371", "#f9d423", "#4ade80",
+            "#38bdf8", "#c084fc", "#f472b6", "#fb7185",
+        ]
+        for _ in range(count):
+            ox = random.uniform(-40, 40)
+            oy = random.uniform(-60, -10)
+            vx = random.uniform(-1.0, 1.0)
+            vy = random.uniform(-1.0, 0.5)
+            color = random.choice(colors)
+            size = random.uniform(6, 12)
+            life = random.randint(40, 70)
+            self.particles.append(Particle(
+                self.canvas, x + ox, y + oy, vx, vy, color, size, "confetti", max_life=life
+            ))
+
+    def add_star_trail(self, x, y, count=3):
+        """Stars spiraling upward (magic mode)."""
+        colors = ["#fbbf24", "#fde68a", "#c084fc", "#e879f9", "#93c5fd"]
+        for _ in range(count):
+            angle = random.uniform(0, 2 * math.pi)
+            speed = random.uniform(0.8, 1.8)
+            vx = math.cos(angle) * speed
+            vy = random.uniform(-1.5, -0.5)
+            color = random.choice(colors)
+            size = random.uniform(6, 13)
+            life = random.randint(25, 45)
+            p = Particle(
+                self.canvas, x, y, vx, vy, color, size, "star", max_life=life
+            )
+            p.float_up = True
+            self.particles.append(p)
+
+    def add_zen_ripple(self, x, y, count=1):
+        """Slow expanding rings (zen mode)."""
+        colors = ["#a5f3fc", "#99f6e4", "#bae6fd", "#c4b5fd"]
+        for _ in range(count):
+            ox = random.uniform(-10, 10)
+            oy = random.uniform(-5, 20)
+            color = random.choice(colors)
+            size = random.uniform(10, 18)
+            life = random.randint(45, 70)
+            self.particles.append(Particle(
+                self.canvas, x + ox, y + oy, 0, 0, color, size, "ripple", max_life=life
+            ))
+
+    def add_heart_burst(self, x, y, count=10):
+        """Radial heart burst (love mode)."""
+        colors = ["#ff4b4b", "#ff1493", "#ff69b4", "#fb7185", "#f472b6"]
+        for _ in range(count):
+            angle = random.uniform(0, 2 * math.pi)
+            speed = random.uniform(2, 5)
+            vx = math.cos(angle) * speed
+            vy = math.sin(angle) * speed - 0.8
+            color = random.choice(colors)
+            size = random.uniform(10, 20)
+            life = random.randint(30, 50)
+            self.particles.append(Particle(
+                self.canvas, x, y, vx, vy, color, size, "heart", max_life=life
             ))
 
     # ─── Update & Clear ─────────────────────────────────────────────

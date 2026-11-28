@@ -1,9 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
 # Build output
-/target/
-rust/target/
-rust/dist/
-rust/resources/bin/
 release/
+build/
+dist/
 
 # Local secrets and installers
 certs/
@@ -13,6 +16,12 @@ certs/
 *.msi
 *.msix
 *.zip
+
+# AI/tool session state (regenerates automatically)
+.mimosa/
+.zcode/
+.workbuddy-ai/
+.auto/
 
 # Editor and OS files
 .vscode/

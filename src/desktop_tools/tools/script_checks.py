@@ -119,6 +119,30 @@ def check_background_remover() -> None:
     bg_remover_main()
 
 
+def check_library_update() -> None:
+    from desktop_tools.tools.library_update_checks import main as library_update_main
+
+    library_update_main()
+
+
+def check_audio_converter() -> None:
+    from desktop_tools.tools.audio_converter_checks import main as audio_converter_main
+
+    audio_converter_main()
+
+
+def check_image_converter() -> None:
+    from desktop_tools.tools.image_converter_checks import main as image_converter_main
+
+    image_converter_main()
+
+
+def check_capture_privacy() -> None:
+    from desktop_tools.tools.capture_privacy_checks import main as capture_privacy_main
+
+    capture_privacy_main()
+
+
 def check_uninstall_cleanup() -> None:
     from desktop_tools.tools.uninstall_cleanup_checks import main as uninstall_main
 
@@ -131,6 +155,10 @@ def main() -> None:
     check_anika_settings_window()
     check_anika_subprocess_launch()
     check_background_remover()
+    check_library_update()
+    check_audio_converter()
+    check_image_converter()
+    check_capture_privacy()
     check_uninstall_cleanup()
     print("Script checks passed.")
 

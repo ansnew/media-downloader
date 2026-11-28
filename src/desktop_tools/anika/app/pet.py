@@ -680,6 +680,7 @@ class DesktopPet(tk.Tk):
         if pomodoro and not is_break:
             total_pomo = int(self.pet_config.get("pomodoro_count") or 0) + 1
             self.pet_config.set("pomodoro_count", total_pomo)
+            self.set_state("party")
             self.particles.add_fireworks_burst(self.width / 2, self.height / 2, count=20)
             self.show_speech_bubble(get_speech_bubble("pomodoro_done", lang), color="#fde68a", duration=5000)
             self.after(5000, lambda: self.show_speech_bubble(
@@ -984,16 +985,20 @@ class DesktopPet(tk.Tk):
             roll = random.random()
             self.particles.add_sparks(self.width / 2, self.height / 2, count=10)
 
-            if roll < 0.25:
+            if roll < 0.20:
                 self.set_state("blush")
-            elif roll < 0.45:
+            elif roll < 0.38:
                 self.set_state("laugh")
-            elif roll < 0.60:
+            elif roll < 0.52:
                 self.set_state("dance")
-            elif roll < 0.75:
+            elif roll < 0.64:
                 self.set_state("broom")
-            elif roll < 0.90:
+            elif roll < 0.76:
                 self.set_state("action")
+            elif roll < 0.84:
+                self.set_state("love")
+            elif roll < 0.90:
+                self.set_state("party")
             else:
                 self.set_state("shocked")
                 self.show_speech_bubble(
@@ -1049,6 +1054,10 @@ class DesktopPet(tk.Tk):
 
     def on_pet_scroll(self, event):
         self.particles.add_hearts(self.width / 2, self.height / 2 + 10, count=3)
+        if random.random() < 0.20:
+            # Occasionally she turns petting into a full love moment
+            self.set_state("love")
+            return
         self.happy_time = 1.8
         if random.random() < 0.35:
             self.show_speech_bubble(
@@ -1172,6 +1181,46 @@ class DesktopPet(tk.Tk):
                 color="#fde68a", duration=4000
             )
             self.after(4500, lambda: self.set_state("idle") if self.state == "eating" else None)
+        elif state == "party":
+            self.vx = 0
+            self.vy = 0
+            self.particles.add_confetti(self.width / 2, self.height / 2, count=18)
+            self.particles.add_rainbow_ribbon(self.width / 2, self.height / 2, count=6)
+            self.show_speech_bubble(
+                get_speech_bubble("party", self.pet_config.get("language")),
+                color="#f9a8d4", duration=3500
+            )
+            play_sound("complete")
+            self.after(6000, lambda: self.set_state("idle") if self.state == "party" else None)
+        elif state == "magic":
+            self.vx = 0
+            self.vy = 0
+            self.particles.add_star_trail(self.width / 2, self.height / 2 - 20, count=6)
+            self.particles.add_magic_circle_sparkles(self.width / 2, self.height - 30, count=12)
+            self.show_speech_bubble(
+                get_speech_bubble("magic", self.pet_config.get("language")),
+                color="#c4b5fd", duration=3000
+            )
+            play_sound("spell")
+            self.after(4000, lambda: self.set_state("idle") if self.state == "magic" else None)
+        elif state == "zen":
+            self.vx = 0
+            self.vy = 0
+            self.particles.add_zen_ripple(self.width / 2, self.height / 2 + 30, count=2)
+            self.show_speech_bubble(
+                get_speech_bubble("zen", self.pet_config.get("language")),
+                color="#99f6e4", duration=4000
+            )
+            self.after(8000, lambda: self.set_state("idle") if self.state == "zen" else None)
+        elif state == "love":
+            self.vx = 0
+            self.vy = 0
+            self.particles.add_heart_burst(self.width / 2, self.height / 2, count=12)
+            self.show_speech_bubble(
+                get_speech_bubble("love", self.pet_config.get("language")),
+                color="#fb7185", duration=3000
+            )
+            self.after(4000, lambda: self.set_state("idle") if self.state == "love" else None)
         elif state == "peek":
             self.vx = 0
             self.vy = 0
@@ -1572,6 +1621,20 @@ class DesktopPet(tk.Tk):
                 self.particles.add_magic_circle_sparkles(
                     self.width / 2, self.height - 40, radius=50, count=4
                 )
+        elif self.state == "party":
+            if random.random() < 0.25:
+                self.particles.add_confetti(self.width / 2, self.height / 2 - 20, count=4)
+        elif self.state == "magic":
+            if random.random() < 0.3:
+                self.particles.add_star_trail(
+                    self.width / 2 + random.randint(-25, 25), self.height / 2, count=2
+                )
+        elif self.state == "zen":
+            if random.random() < 0.06:
+                self.particles.add_zen_ripple(self.width / 2, self.height / 2 + 30, count=1)
+        elif self.state == "love":
+            if random.random() < 0.12:
+                self.particles.add_hearts(self.width / 2, self.height / 2, count=2)
 
         # Weather particles
         weather = self.pet_config.get("weather_mode")
@@ -1642,7 +1705,7 @@ class DesktopPet(tk.Tk):
 
                 if getattr(self, "is_anchored", False):
                     # Only allow sitting/calm states if anchored to taskbar
-                    if self.state in ["dance", "broom", "chase", "hide", "peek"]:
+                    if self.state in ["dance", "party", "broom", "chase", "hide", "peek"]:
                         self.set_state("idle")
                     else:
                         if roll < 0.2:
@@ -1684,9 +1747,18 @@ class DesktopPet(tk.Tk):
                         self.set_state("eating")
                     elif roll < 0.84:
                         self.set_state("crying")
+                    elif roll < 0.87:
+                        self.set_state("love")
+                    elif roll < 0.90:
+                        self.set_state("magic")
+                    elif roll < 0.93:
+                        self.set_state("zen")
+                    elif roll < 0.96:
+                        self.set_state("party")
                 elif self.state in ["dance", "study", "tea", "broom", "blush",
                                      "laugh", "shocked", "peek", "focus", "chase", "hide",
-                                     "waving", "eating", "crying"]:
+                                     "waving", "eating", "crying",
+                                     "party", "magic", "zen", "love"]:
                     if roll < 0.35:
                         self.set_state("idle")
 
@@ -1742,6 +1814,25 @@ class DesktopPet(tk.Tk):
             img_key = "crying"
         elif self.state == "eating":
             img_key = "eating"
+        elif self.state == "party":
+            count = self.assets.frame_count("party")
+            if count:
+                step = int(self.anim_time * 2.5) % count
+                img_key = f"party_{step}"
+            else:
+                step = int(self.anim_time * 2.0) % 4
+                img_key = f"dance_{step}"
+        elif self.state == "magic":
+            count = self.assets.frame_count("magic")
+            if count:
+                step = int(self.anim_time * 1.5) % count
+                img_key = f"magic_{step}"
+            else:
+                img_key = "action"
+        elif self.state == "zen":
+            img_key = "zen" if "zen" in self.assets.raw_images else "tea"
+        elif self.state == "love":
+            img_key = "love" if "love" in self.assets.raw_images else "blush"
 
         elif self.state in ["drag_hidden"]:
             return  # don't render anything when hidden
@@ -1773,6 +1864,18 @@ class DesktopPet(tk.Tk):
             tilt = math.cos(self.anim_time * 3.0) * 6
         elif self.state == "drag":
             tilt = math.sin(self.anim_time * 5.0) * 10
+        elif self.state == "party":
+            bob = abs(math.sin(self.anim_time * 6.0)) * 8 * scale
+            tilt = math.sin(self.anim_time * 6.0) * 10
+        elif self.state == "magic":
+            bob = math.sin(self.anim_time * 2.0) * 4 * scale
+            tilt = math.sin(self.anim_time * 1.2) * 3
+        elif self.state == "zen":
+            # Barely-there breathing motion — calm and still
+            bob = math.sin(self.anim_time * 0.8) * 2 * scale
+        elif self.state == "love":
+            bob = math.sin(self.anim_time * 3.0) * 3 * scale
+            tilt = math.sin(self.anim_time * 3.0) * 5
 
         cx = self.width / 2
         cy = self.height - (char_h / 2) - 10 + bob
@@ -1921,6 +2024,7 @@ class DesktopPet(tk.Tk):
 
     def trigger_task_complete_celebration(self):
         """Called when a task is marked complete from the spellbook."""
+        self.set_state("party")
         self.particles.add_fireworks_burst(self.width / 2, self.height / 2, count=30)
         self.particles.add_hearts(self.width / 2, self.height / 2, count=8)
         self.happy_time = 3.0

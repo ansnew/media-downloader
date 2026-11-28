@@ -4,7 +4,7 @@ Desktop app for downloading video and audio, queuing direct files, converting me
 
 Free, MIT licensed, no account. Version 3.0.0. Windows and Linux.
 
-The window is a Rust app. Site downloads use the bundled **yt-dlp** program. Conversion and recording use the bundled **FFmpeg**. Background removal runs the same ONNX models as before (`u2net` by default).
+Site downloads use **yt-dlp**. Conversion and recording use **FFmpeg**. Background removal uses ONNX models (`u2net` by default) through rembg.
 
 ## Tools
 
@@ -19,23 +19,11 @@ The window is a Rust app. Site downloads use the bundled **yt-dlp** program. Con
 
 ## Run
 
-The original app:
-
 ```powershell
 python run.py
 ```
 
-The Rust window, from this folder:
-
-```powershell
-cargo run -p md-app
-```
-
-FFmpeg and yt-dlp are loaded from `rust/resources/bin` while developing, and from beside `md-app.exe` in a release build. If that folder is empty:
-
-```powershell
-powershell -File rust\packaging\fetch-tools.ps1
-```
+Install the runtime packages from `src/desktop_tools/app/requirements.txt` first if they are missing. yt-dlp and FFmpeg are found through installed tools, `PATH`, or copies the app manages under your user data folder.
 
 Settings stay in `%LOCALAPPDATA%\Media Downloader` (on Linux, the user data directory of the same name). Behavior such as blocked domains and shortcuts is in `app_flags.json`.
 
@@ -55,13 +43,7 @@ Settings stay in `%LOCALAPPDATA%\Media Downloader` (on Linux, the user data dire
 
 **Check for updates** on the hub looks for a newer app release, FFmpeg build, and yt-dlp release. FFmpeg and yt-dlp are replaced only when a newer one is published.
 
-## Windows installer
-
-```powershell
-powershell -File rust\packaging\build.ps1
-```
-
-Then compile `rust/packaging/setup.iss` with [Inno Setup](https://jrsoftware.org/isinfo.php). The setup includes the app, Anika, FFmpeg, and yt-dlp.
+The Settings menu also has **Auto-update yt-dlp, Pillow & rembg**: when enabled, the app keeps those libraries on the latest PyPI release in the background (source runs only, checked at most once every 24 hours). Every update is verified in a fresh interpreter first; if it fails or the new version is broken, the previous working version is restored automatically. Use **Update yt-dlp & libraries now** to run the same process on demand.
 
 ## Privacy
 

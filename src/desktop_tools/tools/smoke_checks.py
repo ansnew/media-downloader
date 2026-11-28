@@ -23,6 +23,8 @@ MODULES = [
 
 LAUNCHER_FUNCTIONS = (
     "open_converter",
+    "open_audio_converter",
+    "open_image_converter",
     "open_background_remover",
     "open_screenshot_studio",
     "open_yscreenrecorder",
@@ -32,6 +34,8 @@ LAUNCHER_FUNCTIONS = (
 
 UI_APP_MODULES = (
     "desktop_tools.app.ui.converter_app",
+    "desktop_tools.app.ui.audio_converter_app",
+    "desktop_tools.app.ui.image_converter_app",
     "desktop_tools.app.ui.background_remover_app",
     "desktop_tools.app.ui.screenshot_app",
     "desktop_tools.app.ui.yscreenrecorder_app",

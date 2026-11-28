@@ -879,6 +879,26 @@ SPEECH_LINES = {
         {"bn": "⚡ আরে বাবা! চমকে দিলে কেন?!\n(Oh my! Why did you scare me?!)", "en": "Oh my! Why did you scare me?!"},
         {"bn": "😱 হার্ট অ্যাটাক হয়ে যেত! কী ভয়!\n(I almost had a heart attack! So scary!)", "en": "I almost had a heart attack! So scary!"},
     ],
+    "party": [
+        {"bn": "🎉 পার্টির সময়! কনফেত্তি ছোড়ো!\n(Party time! Throw the confetti!)", "en": "Party time! Throw the confetti!"},
+        {"bn": "🪄 আজ সবকিছু জয়ের দিন! নাচো, নাচো!\n(Today is a day of wins! Dance, dance!)", "en": "Today is a day of wins! Dance, dance!"},
+        {"bn": "✨ ছুটি হলে এমনই হবে... সাবাশ আমার!\n(This is what a holiday feels like... hooray!)", "en": "This is what a holiday feels like... hooray!"},
+    ],
+    "magic": [
+        {"bn": "🌟 বড় মন্ত্রের সময়! বিবি বুবি বু!\n(Time for the grand spell! Bibbidi bobbidi boo!)", "en": "Time for the grand spell! Bibbidi bobbidi boo!"},
+        {"bn": "✨ তারার ঝলক... মন্ত্র জারি হচ্ছে!\n(Starlight shimmer... spell casting in progress!)", "en": "Starlight shimmer... spell casting in progress!"},
+        {"bn": "🔮 চোখ বন্ধ করো! কিছু উজ্জ্বল হতে চলেছে!\n(Close your eyes! Something bright is coming!)", "en": "Close your eyes! Something bright is coming!"},
+    ],
+    "zen": [
+        {"bn": "🧘 শ্বাস নাও... ছাড়ো... মন শান্ত রাখো...\n(Breathe in... breathe out... keep the mind calm...)", "en": "Breathe in... breathe out... keep the mind calm..."},
+        {"bn": "🌙 শান্ত মনই সবচেয়ে শক্তিশালী জাদু...\n(A calm mind is the strongest magic...)", "en": "A calm mind is the strongest magic..."},
+        {"bn": "🍃 এক মুহূর্ত চুপ... শুধু নিঃশ্বাস আর তুমি...\n(One quiet moment... just breathing, just you...)", "en": "One quiet moment... just breathing, just you..."},
+    ],
+    "love": [
+        {"bn": "💕 তুমি আমার প্রিয় মানুষ, জানো?\n(You know, you're my favorite person?)", "en": "You know, you're my favorite person?"},
+        {"bn": "🥰 এত আদর... আমার মুখ লাল হয়ে যাচ্ছে!\n(So much affection... my face is turning red!)", "en": "So much affection... my face is turning red!"},
+        {"bn": "💖 তোমার জন্য এক মুঠো ভালোবাসা পাঠালাম!\n(Sending you a handful of love!)", "en": "Sending you a handful of love!"},
+    ],
 }
 
 

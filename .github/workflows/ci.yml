@@ -11,6 +11,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Test
-        run: cargo test --workspace
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install dependencies
+        run: pip install -r src/desktop_tools/app/requirements.txt
+      - name: Script checks
+        working-directory: src
+        run: python -m desktop_tools.tools.script_checks
+      - name: Smoke checks
+        working-directory: src
+        run: python -m desktop_tools.tools.smoke_checks

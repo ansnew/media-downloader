@@ -1,4 +1,4 @@
-"""Canonical Windows installer build: PyInstaller onedir + Inno Setup."""
+"""Canonical Windows installer build: PyInstaller onedir + NSIS."""
 
 from __future__ import annotations
 

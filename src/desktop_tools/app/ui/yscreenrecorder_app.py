@@ -35,6 +35,10 @@ ensure_src_on_path(__file__)
 from desktop_tools.shared.dependency_progress import DependencyProgressPanel
 from desktop_tools.shared.ffmpeg import update_managed_ffmpeg_if_needed
 from desktop_tools.shared.capture_support import capture_desktop_snapshot, get_linux_display_name, is_linux_wayland, is_linux_x11
+from desktop_tools.shared.capture_privacy import (
+    set_app_windows_capture_exclusion,
+    set_widget_capture_exclusion,
+)
 from desktop_tools.shared.resources import apply_window_icon
 from desktop_tools.shared.user_data_paths import get_app_user_data_dir
 from desktop_tools.app.config.runtime_flags import SCREEN_RECORDER_OUTPUT_DIRNAME, get_tool_theme
@@ -1597,12 +1601,27 @@ class YScreenRecorderOverlay(tk.Toplevel):
             except Exception:
                 self._parent_hidden_for_recording = False
 
+        # Even though the hub and this overlay are hidden, other open tool
+        # windows would still land in the recording — exclude them too.
+        self._capture_privacy_targets = []
+        for app_root in filter(None, (self._standalone_root, self.parent_window)):
+            try:
+                self._capture_privacy_targets.extend(set_app_windows_capture_exclusion(app_root, True))
+            except Exception:
+                pass
+
         self.update_idletasks()
         time.sleep(0.18)
 
     def _restore_after_recording(self):
         self._hide_recording_frame()
         self._hide_recording_hud()
+        for widget in getattr(self, "_capture_privacy_targets", []) or []:
+            try:
+                set_widget_capture_exclusion(widget, False)
+            except Exception:
+                pass
+        self._capture_privacy_targets = []
         if self._parent_hidden_for_recording and self.parent_window is not None and self.parent_window.winfo_exists():
             try:
                 self.parent_window.deiconify()

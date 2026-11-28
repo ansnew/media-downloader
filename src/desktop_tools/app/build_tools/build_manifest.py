@@ -42,7 +42,7 @@ ASSETS_DIR = APP_DIR / "assets"
 ICON_PATH = ASSETS_DIR / "needyamin.ico"
 REQUIREMENTS_FILE = APP_DIR / "requirements.txt"
 APP_FLAGS_PATH = REPO_ROOT / "app_flags.json"
-INNO_SCRIPT = APP_DIR / "installer" / "setup.iss"
+NSIS_SCRIPT = APP_DIR / "installer" / "nsis" / "media_downloader.nsi"
 
 # App entry scripts that are build tooling, not bundled application code.
 BUILD_SCRIPT_STEMS = frozenset(
@@ -241,7 +241,7 @@ def validate_source_tree() -> None:
         ("main script", MAIN_SCRIPT),
         ("requirements", REQUIREMENTS_FILE),
         ("app flags", APP_FLAGS_PATH),
-        ("installer script", INNO_SCRIPT),
+        ("installer script", NSIS_SCRIPT),
         ("app icon", ICON_PATH),
     ):
         if not path.exists():

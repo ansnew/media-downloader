@@ -25,6 +25,10 @@ except Exception:
 ensure_src_on_path(__file__)
 
 from desktop_tools.shared.capture_support import capture_desktop_snapshot, copy_image_to_linux_clipboard
+from desktop_tools.shared.capture_privacy import (
+    set_app_windows_capture_exclusion,
+    set_widget_capture_exclusion,
+)
 from desktop_tools.shared.resources import apply_window_icon
 from desktop_tools.app.config.runtime_flags import SCREENSHOT_DIM_ALPHA, get_tool_theme
 
@@ -87,6 +91,13 @@ class ScreenshotOverlay(tk.Toplevel):
         self._skip_auto_center = True
         apply_window_icon(self, app_id="needyamin.media_downloader")
         self.parent_window = parent if isinstance(parent, (tk.Tk, tk.Toplevel)) else None
+
+        # Hide every app-owned window from the capture (hub, open tools):
+        # the frozen snapshot must contain only what was really on screen
+        # behind them. Restored when the overlay closes.
+        self._capture_privacy_targets = []
+        for app_root in filter(None, (self._standalone_root, self.parent_window)):
+            self._capture_privacy_targets.extend(set_app_windows_capture_exclusion(app_root, True))
 
         self.base_image, self.virtual_x, self.virtual_y, self.screen_width, self.screen_height = self._capture_screen()
         self.dimmed_image = Image.blend(
@@ -1080,10 +1091,20 @@ class ScreenshotOverlay(tk.Toplevel):
         except Exception as exc:
             messagebox.showerror("YScreenshot", f"Could not copy the screenshot:\n{exc}", parent=dialog_parent)
 
+    def _restore_capture_privacy(self):
+        """Put app windows back into normal capture visibility."""
+        for widget in getattr(self, "_capture_privacy_targets", []) or []:
+            try:
+                set_widget_capture_exclusion(widget, False)
+            except Exception:
+                pass
+        self._capture_privacy_targets = []
+
     def on_close(self):
         global screenshot_window
 
         try:
+            self._restore_capture_privacy()
             self.destroy()
         finally:
             if screenshot_window is self:
@@ -1115,6 +1136,9 @@ def force_close_screenshot_if_open() -> None:
         if not window.winfo_exists():
             screenshot_window = None
             return
+        restore = getattr(window, "_restore_capture_privacy", None)
+        if callable(restore):
+            restore()
         standalone = getattr(window, "_standalone_root", None)
         window.destroy()
         if standalone is not None:

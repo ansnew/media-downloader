@@ -21,13 +21,32 @@ src/desktop_tools/
 │   │   └── entrypoints.py
 │   ├── build_tools/               # Build scripts and module entrypoints
 │   ├── assets/                    # Icons and images
-│   └── installer/                 # Windows Inno Setup + MSIX Store package
+│   └── installer/                 # Windows NSIS installer + MSIX Store package
 ├── shared/                        # Reusable non-UI services (ffmpeg, capture, downloads)
 └── tools/                         # Stable, import-friendly launch/entrypoint API
     └── media_downloader/
         ├── main.py                # Canonical main app entrypoint
         └── launchers.py           # Canonical tool launcher functions
 ```
+
+## Anika custom sprites
+
+The pet auto-discovers any PNG in `src/desktop_tools/anika/resources/`:
+a file named `name.png` becomes sprite key `name`, and numbered files
+`name_0.png`, `name_1.png`, ... become an animation cycle. Drop in your
+own renders (transparent background, character faces left) and they load
+with no code changes; a matching mode such as `zen` picks up `zen.png`
+or a `zen_0..n` cycle automatically when present.
+
+Stylish starter frames for the newer modes are derived from the original
+renders and can be regenerated with:
+
+```powershell
+python -m desktop_tools.tools.anika_sprite_gen   # run from src/
+```
+
+The generator never overwrites files that already exist, so your custom
+renders always win; pass `--force` to redraw the derived ones.
 
 ## Recommended engineering workflow
 

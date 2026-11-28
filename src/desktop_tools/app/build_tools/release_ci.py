@@ -13,20 +13,19 @@ try:
     from .build_manifest import (
         APP_FLAGS_PATH,
         REPO_ROOT,
-        WINDOWS_RELEASE_DIR,
-        LINUX_RELEASE_DIR,
     )
 except ImportError:
     from build_manifest import (
         APP_FLAGS_PATH,
         REPO_ROOT,
-        WINDOWS_RELEASE_DIR,
-        LINUX_RELEASE_DIR,
     )
 
 
 WINDOWS_INSTALLER_NAME = "MediaDownloader_Setup.exe"
 LINUX_APPIMAGE_NAME = "Media-Downloader-x86_64.AppImage"
+RELEASE_DIR = REPO_ROOT / "release"
+WINDOWS_RELEASE_DIR = RELEASE_DIR / "windows"
+LINUX_RELEASE_DIR = RELEASE_DIR / "linux"
 VERSION_TAG_PATTERN = re.compile(r"^v?(\d+\.\d+\.\d+)(?:[-+].*)?$", re.IGNORECASE)
 
 
@@ -105,7 +104,7 @@ def write_build_info(version: str, output_dir: Path) -> Path:
         "linux_appimage": LINUX_APPIMAGE_NAME,
         "update_url": "https://github.com/needyamin/media-downloader/releases/latest",
         "packaging": {
-            "windows": "pyinstaller-onedir + inno-setup",
+            "windows": "pyinstaller-onedir + nsis",
             "linux": "pyinstaller + appimage",
             "source_in_release": False,
         },
@@ -145,6 +144,8 @@ def collect_release_artifacts() -> list[Path]:
     """Default release outputs from local/CI build directories."""
     candidates = [
         WINDOWS_RELEASE_DIR / WINDOWS_INSTALLER_NAME,
+        WINDOWS_RELEASE_DIR / "MediaDownloader.msix",
+        *sorted(WINDOWS_RELEASE_DIR.glob("MediaDownloader_*_x64.msix")),
         LINUX_RELEASE_DIR / LINUX_APPIMAGE_NAME,
         WINDOWS_RELEASE_DIR / "build-info.json",
         LINUX_RELEASE_DIR / "build-info.json",

@@ -47,6 +47,7 @@ def check_menu_actions() -> None:
     expected_force = {
         "action", "sleeping", "dance", "waving", "crying", "eating",
         "study", "tea", "broom", "blush", "laugh", "shocked", "peek", "focus", "chase", "hide",
+        "party", "magic", "zen", "love",
     }
     if keys - {"spellbook", "timer", "magic_clean", "quit"} != expected_force:
         raise SystemExit(f"Unexpected menu action keys: {keys}")

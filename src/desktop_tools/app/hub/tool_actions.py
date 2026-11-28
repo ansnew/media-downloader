@@ -5,6 +5,8 @@ from __future__ import annotations
 from desktop_tools.tools.media_downloader.launchers import (
     open_background_remover as launch_background_remover_tool,
     open_converter as launch_converter_tool,
+    open_audio_converter as launch_audio_converter_tool,
+    open_image_converter as launch_image_converter_tool,
     open_screenshot_studio as launch_screenshot_tool,
     open_anika as launch_anika_tool,
     open_anika_settings as launch_anika_settings_tool,
@@ -34,6 +36,30 @@ def open_converter(*, root, log, messagebox_module, default_output_dir=None):
         success_log_message="Opened Media Converter",
         error_title="Converter Error",
         error_message="Could not open the converter",
+    )
+
+
+def open_audio_converter(*, root, log, messagebox_module, default_output_dir=None):
+    open_tool_window(
+        launcher=lambda parent: launch_audio_converter_tool(parent=parent, default_output_dir=default_output_dir),
+        root=root,
+        log=log,
+        messagebox_module=messagebox_module,
+        success_log_message="Opened Audio Converter",
+        error_title="Audio Converter Error",
+        error_message="Could not open the audio converter",
+    )
+
+
+def open_image_converter(*, root, log, messagebox_module, default_output_dir=None):
+    open_tool_window(
+        launcher=lambda parent: launch_image_converter_tool(parent=parent, default_output_dir=default_output_dir),
+        root=root,
+        log=log,
+        messagebox_module=messagebox_module,
+        success_log_message="Opened Image Converter",
+        error_title="Image Converter Error",
+        error_message="Could not open the image converter",
     )
 
 

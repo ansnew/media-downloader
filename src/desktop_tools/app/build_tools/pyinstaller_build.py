@@ -22,7 +22,7 @@ try:
         ANIKA_OPTIONAL_MODULES,
         APP_FLAGS_PATH,
         ICON_PATH,
-        INNO_SCRIPT,
+        NSIS_SCRIPT,
         MAIN_SCRIPT,
         REPO_ROOT,
         REQUIREMENTS_FILE,
@@ -45,7 +45,7 @@ except ImportError:
         ANIKA_OPTIONAL_MODULES,
         APP_FLAGS_PATH,
         ICON_PATH,
-        INNO_SCRIPT,
+        NSIS_SCRIPT,
         MAIN_SCRIPT,
         REPO_ROOT,
         REQUIREMENTS_FILE,
@@ -267,13 +267,29 @@ def normalize_hub_dist_dir(source_dir: Path) -> Path:
         print(f"Cannot normalize hub dist; executable missing: {hub_exe}")
         raise SystemExit(1)
     if source_dir == target_dir:
+        prune_dist_junk(target_dir)
         return target_dir
     if target_dir.exists():
         shutil.rmtree(target_dir)
     target_dir.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(source_dir), str(target_dir))
+    prune_dist_junk(target_dir)
     print(f"Normalized hub bundle to: {target_dir}")
     return target_dir
+
+
+DIST_JUNK_DIR_NAMES = frozenset({".mimosa", "__pycache__"})
+
+
+def prune_dist_junk(dist_dir: Path) -> None:
+    """Drop tool cache dirs that must never ship inside the bundle."""
+    removed = 0
+    for junk_dir in list(dist_dir.rglob("*")):
+        if junk_dir.is_dir() and junk_dir.name in DIST_JUNK_DIR_NAMES:
+            shutil.rmtree(junk_dir, ignore_errors=True)
+            removed += 1
+    if removed:
+        print(f"Pruned {removed} tool-cache directories from the dist")
 
 
 def ensure_dist_icon(dist_dir: Path) -> None:
@@ -458,31 +474,30 @@ def build_executable() -> None:
     build_hub()
 
 
-def find_inno_setup_compiler() -> str | None:
-    """Locate ISCC.exe on common Windows install paths."""
+def find_nsis_compiler() -> str | None:
+    """Locate makensis.exe on common Windows install paths."""
     candidates = [
-        Path(os.environ.get("ProgramFiles(x86)", "")) / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles", "")) / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("ProgramFiles(x86)", "")) / "NSIS" / "makensis.exe",
+        Path(os.environ.get("ProgramFiles", "")) / "NSIS" / "makensis.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "NSIS" / "makensis.exe",
     ]
 
     for candidate in candidates:
         if candidate.exists():
             return str(candidate)
 
-    iscc_on_path = shutil.which("ISCC.exe") or shutil.which("iscc")
-    return iscc_on_path
+    return shutil.which("makensis.exe") or shutil.which("makensis")
 
 
-def build_inno_installer() -> None:
-    """Build the Windows installer using Inno Setup."""
-    if env_flag("MD_SKIP_INNO"):
-        print("Skipping Inno Setup (MD_SKIP_INNO=1).")
+def build_nsis_installer() -> None:
+    """Build the Windows installer using NSIS."""
+    if env_flag("MD_SKIP_INSTALLER") or env_flag("MD_SKIP_INNO"):
+        print("Skipping NSIS installer build (skip flag set).")
         return
 
-    compiler = find_inno_setup_compiler()
+    compiler = find_nsis_compiler()
     if not compiler:
-        print("Inno Setup compiler not found. Install Inno Setup 6 or add ISCC.exe to PATH.")
+        print("NSIS compiler not found. Install NSIS or add makensis.exe to PATH.")
         raise SystemExit(1)
 
     expected_binary_path = resolve_hub_dist_dir() / OUTPUT_EXE_NAME
@@ -490,16 +505,26 @@ def build_inno_installer() -> None:
         print(f"Expected executable not found: {expected_binary_path}")
         raise SystemExit(1)
 
-    print("Building installer with Inno Setup...")
+    prune_dist_junk(expected_binary_path.parent)
+
     source_dir = expected_binary_path.parent
+    version_parts = VERSION.split(".")
+    while len(version_parts) < 4:
+        version_parts.append("0")
+    version_win = ".".join(version_parts[:4])
+    out_file = WINDOWS_RELEASE_DIR / OUTPUT_INSTALLER_NAME
+
+    print("Building installer with NSIS...")
     try:
         result = subprocess.run(
             [
                 compiler,
-                f"/DMyAppSourceDir={source_dir}",
-                f"/DMyAppExeName={OUTPUT_EXE_NAME}",
-                f"/DMyAppVersion={VERSION}",
-                str(INNO_SCRIPT),
+                f"/DAPP_VERSION={VERSION}",
+                f"/DAPP_VERSION_WIN={version_win}",
+                f"/DAPP_SOURCE_DIR={source_dir}",
+                f"/DOUT_FILE={out_file}",
+                f"/DAPP_ICON={ICON_PATH}",
+                str(NSIS_SCRIPT),
             ],
             check=True,
             capture_output=True,
@@ -510,9 +535,9 @@ def build_inno_installer() -> None:
         if result.stderr:
             print("Warnings/Errors:")
             print(result.stderr)
-        print(f"Installer created: {WINDOWS_RELEASE_DIR / OUTPUT_INSTALLER_NAME}")
+        print(f"Installer created: {out_file}")
     except subprocess.CalledProcessError as exc:
-        print(f"Inno Setup failed with error code {exc.returncode}")
+        print(f"NSIS failed with error code {exc.returncode}")
         print(exc.stdout)
         print(exc.stderr)
         raise SystemExit(1) from exc
@@ -521,7 +546,7 @@ def build_inno_installer() -> None:
 def main() -> None:
     print("Starting Windows installer build...")
     ensure_windows_environment()
-    print("Hub packager: PyInstaller onedir + Inno Setup")
+    print("Hub packager: PyInstaller onedir + NSIS")
     print("Installed app keeps DLLs beside the exe so it should not hang on launch.")
     validate_source_tree()
     print_bundle_summary()
@@ -530,11 +555,11 @@ def main() -> None:
 
     if env_flag("MD_ANIKA_ONLY"):
         build_anika_companion()
-        build_inno_installer()
+        build_nsis_installer()
     else:
         build_executable()
         build_anika_companion()
-        build_inno_installer()
+        build_nsis_installer()
     try:
         from .release_ci import write_build_info
 
