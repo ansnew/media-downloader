@@ -111,6 +111,13 @@ Section "Desktop icon" SEC_DESKTOP
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE_NAME}"
 SectionEnd
 
+; On by default: fresh installs start Media Downloader with Windows.
+; The in-app Auto-start checkbox turns it off later if wanted.
+Section "Start with Windows" SEC_AUTOSTART
+  WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\${APP_EXE_NAME}"'
+  DeleteRegValue HKCU "${APP_RUN_KEY}" "${LEGACY_RUN_NAME}"
+SectionEnd
+
 ; ─── Installer callbacks ──────────────────────────────────────────────
 
 Function CloseRunningApps
@@ -129,6 +136,9 @@ FunctionEnd
 Function .onInit
   Call CloseRunningApps
 FunctionEnd
+
+; (Auto-start ships enabled by default; the in-app File / Settings checkbox
+;  or the uninstaller removes the Run entry when the user opts out.)
 
 ; ─── Uninstaller ──────────────────────────────────────────────────────
 

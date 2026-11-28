@@ -27,6 +27,11 @@ import io
 import traceback
 from datetime import datetime
 
+try:
+    import winreg
+except ImportError:
+    winreg = None
+
 APP_DIR = Path(__file__).resolve().parent
 try:
     from desktop_tools.app.app_windowing import ensure_src_on_path
@@ -685,6 +690,80 @@ def create_progress_hook():
                 log(f"Download error: {error_msg}")
     
     return progress_hook
+
+AUTOSTART_RUN_NAME = "Media Downloader"
+AUTOSTART_LEGACY_RUN_NAMES = ("Video Downloader",)
+AUTOSTART_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+def _autostart_command():
+    """Command line used for the Windows auto-start Run entry.
+
+    Packaged runtime: launch the installed executable itself (never the
+    internal PyInstaller script path). Source runtime: prefer pythonw.exe
+    so starting with Windows does not flash a console window.
+    """
+    if is_packaged_runtime():
+        return f'"{sys.executable}"'
+    script_path = os.path.abspath(__file__)
+    python_dir = Path(sys.executable).parent
+    windowed_python = python_dir / "pythonw.exe"
+    python_path = windowed_python if windowed_python.is_file() else Path(sys.executable)
+    return f'"{python_path}" "{script_path}"'
+
+def is_auto_start_enabled():
+    """Check if the application is set to start with Windows"""
+    if not IS_WINDOWS or winreg is None:
+        return False
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0, winreg.KEY_READ)
+        try:
+            for name in (AUTOSTART_RUN_NAME, *AUTOSTART_LEGACY_RUN_NAMES):
+                try:
+                    winreg.QueryValueEx(key, name)
+                    return True
+                except OSError:
+                    continue
+            return False
+        finally:
+            key.Close()
+    except Exception as e:
+        print(f"Error checking auto-start: {e}")
+        return False
+
+
+auto_start_enabled = is_auto_start_enabled()
+
+def toggle_auto_start():
+    """Toggle auto-start with Windows"""
+    global auto_start_enabled
+    if not IS_WINDOWS or winreg is None:
+        auto_start_enabled = False
+        if 'auto_start_var' in globals():
+            auto_start_var.set(False)
+        messagebox.showinfo("Not Supported", "Auto-start is available on Windows only.")
+        return
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0, winreg.KEY_SET_VALUE)
+        if auto_start_var.get():
+            winreg.SetValueEx(key, AUTOSTART_RUN_NAME, 0, winreg.REG_SZ, _autostart_command())
+            for legacy_name in AUTOSTART_LEGACY_RUN_NAMES:
+                try:
+                    winreg.DeleteValue(key, legacy_name)
+                except OSError:
+                    pass
+            print("Auto-start enabled")
+        else:
+            for name in (AUTOSTART_RUN_NAME, *AUTOSTART_LEGACY_RUN_NAMES):
+                try:
+                    winreg.DeleteValue(key, name)
+                except OSError:
+                    pass
+            print("Auto-start disabled")
+        key.Close()
+        auto_start_enabled = bool(auto_start_var.get())
+    except Exception as e:
+        print(f"Error toggling auto-start: {e}")
+        auto_start_enabled = is_auto_start_enabled()
 
 def is_packaged_runtime():
     """Return True when running as a packaged Windows executable (PyInstaller)."""
@@ -1366,6 +1445,10 @@ video_quality_var = tk.StringVar(value=quality_settings['video_quality'])
 audio_quality_var = tk.StringVar(value=quality_settings['audio_quality'])
 format_var = tk.StringVar(value=quality_settings['format'])
 download_path_var = tk.StringVar(value=str(downloads_path))
+
+# Auto-start with Windows (on by default for fresh installs via the installer;
+# this checkbox mirrors and controls the registry Run entry).
+auto_start_var = tk.BooleanVar(value=auto_start_enabled)
 
 def refresh_output_directories(selected_root=None):
     """Point every download type at the chosen folder (no subfolders)."""
@@ -3891,11 +3974,24 @@ menubar.add_cascade(label="File", menu=file_menu)
 file_menu.add_command(label="Open Folder", command=open_download_folder)
 file_menu.add_command(label="Choose Folder", command=choose_download_folder)
 file_menu.add_separator()
+file_menu.add_checkbutton(
+    label="Auto-start",
+    variable=auto_start_var,
+    command=toggle_auto_start,
+    state='normal' if IS_WINDOWS else 'disabled'
+)
+file_menu.add_separator()
 file_menu.add_command(label="Exit", command=lambda: exit_application())
 
 # Settings Menu
 settings_menu = tk.Menu(menubar, tearoff=0)
 menubar.add_cascade(label="Settings", menu=settings_menu)
+settings_menu.add_checkbutton(
+    label="Auto-start with Windows",
+    variable=auto_start_var,
+    command=toggle_auto_start,
+    state='normal' if IS_WINDOWS else 'disabled'
+)
 settings_menu.add_separator()
 
 # Video Quality Submenu
@@ -4464,17 +4560,42 @@ def _fetch_url_preview_worker(url, request_id):
     playlist_info = None
     if isinstance(info, dict) and info.get('_type') == 'playlist':
         playlist_info = info
-        first_entry = next((entry for entry in info.get('entries', []) if isinstance(entry, dict)), None)
+        playlist_entries = list(info.get('entries') or [])
+        first_entry = next((entry for entry in playlist_entries if isinstance(entry, dict)), None)
         if first_entry:
             info = first_entry
         else:
             info = playlist_info
+    elif isinstance(info, dict) and info.get('_type') == 'url':
+        # extract_flat defers playlist URLs (e.g. watch?v=…&list=…) to a
+        # reference — resolve it so the preview shows the real playlist.
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as resolve_ydl:
+                resolved = resolve_ydl.extract_info(info.get('url') or url, download=False)
+            if isinstance(resolved, dict) and resolved.get('_type') == 'playlist':
+                playlist_info = resolved
+                playlist_entries = list(resolved.get('entries') or [])
+                first_entry = next((entry for entry in playlist_entries if isinstance(entry, dict)), None)
+                info = first_entry if first_entry else resolved
+        except Exception:
+            pass
+
+    def _pick_thumbnail(data):
+        if not isinstance(data, dict):
+            return None
+        thumbnail = data.get('thumbnail')
+        if thumbnail:
+            return thumbnail
+        for candidate in reversed(data.get('thumbnails') or []):
+            if isinstance(candidate, dict) and candidate.get('url'):
+                return candidate['url']
+        return None
 
     title = str(info.get('title') or "Unknown title")
     uploader = str(info.get('uploader') or info.get('channel') or "")
     duration_text = _format_duration_text(info.get('duration'))
     source_label = str(info.get('extractor_key') or info.get('extractor') or "")
-    thumbnail_url = info.get('thumbnail')
+    thumbnail_url = _pick_thumbnail(info)
 
     if playlist_info is not None:
         playlist_title = str(playlist_info.get('title') or "").strip()
@@ -4488,11 +4609,12 @@ def _fetch_url_preview_worker(url, request_id):
         ).strip()
         if playlist_uploader:
             uploader = playlist_uploader
-        source_label = "Playlist"
+        video_count = sum(1 for entry in playlist_entries if isinstance(entry, dict))
+        source_label = f"Playlist · {video_count} videos" if video_count else "Playlist"
         thumbnail_url = (
-            playlist_info.get('thumbnail')
+            _pick_thumbnail(playlist_info)
             or thumbnail_url
-            or (info.get('thumbnail') if isinstance(info, dict) else None)
+            or _pick_thumbnail(playlist_entries[0] if playlist_entries else None)
         )
 
     thumb_pil_image = None
@@ -5092,6 +5214,14 @@ def tray_run_ui_action(callback, *args, refresh_menu=False):
 
     root.after(0, _run)
 
+def tray_toggle_auto_start(icon=None, menu_item=None):
+    """Toggle auto-start from the tray menu."""
+    def _apply():
+        auto_start_var.set(not auto_start_var.get())
+        toggle_auto_start()
+
+    tray_run_ui_action(_apply, refresh_menu=True)
+
 def tray_set_video_quality(value):
     """Create a tray callback for video quality selection."""
     def _handler(icon=None, menu_item=None):
@@ -5129,6 +5259,7 @@ def build_tray_menu():
         item('File', pystray.Menu(
             item('Open Folder', lambda icon=None, menu_item=None: tray_run_ui_action(open_download_folder)),
             item('Choose Folder', lambda icon=None, menu_item=None: tray_run_ui_action(choose_download_folder)),
+            item('Auto-start', tray_toggle_auto_start, checked=lambda menu_item: bool(auto_start_enabled)),
         )),
         item('Settings', pystray.Menu(
             item('Video Quality', pystray.Menu(

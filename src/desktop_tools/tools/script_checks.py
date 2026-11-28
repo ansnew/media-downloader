@@ -143,6 +143,12 @@ def check_capture_privacy() -> None:
     capture_privacy_main()
 
 
+def check_autostart() -> None:
+    from desktop_tools.tools.autostart_checks import main as autostart_main
+
+    autostart_main()
+
+
 def check_uninstall_cleanup() -> None:
     from desktop_tools.tools.uninstall_cleanup_checks import main as uninstall_main
 
@@ -159,6 +165,7 @@ def main() -> None:
     check_audio_converter()
     check_image_converter()
     check_capture_privacy()
+    check_autostart()
     check_uninstall_cleanup()
     print("Script checks passed.")
 
