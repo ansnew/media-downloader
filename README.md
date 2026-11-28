@@ -51,7 +51,7 @@ The Settings menu also has **Auto-update yt-dlp, Pillow & rembg**: when enabled,
 
 ## Releases
 
-Pushing a version tag (`v3.0.1`) to GitHub runs the release workflow, which builds the Windows setup (`.exe`, NSIS) and the Store MSIX, then publishes both on the GitHub Releases page with checksums.
+Pushing a version tag (`v4.0.1`) to GitHub runs the release workflow, which builds the Windows setup (`.exe`, NSIS), the Store MSIX, and the Linux AppImage, then publishes all three on the GitHub Releases page with checksums.
 
 ## Privacy
 

@@ -141,10 +141,13 @@ def write_checksums_file(
 
 
 def collect_release_artifacts() -> list[Path]:
-    """Default release outputs from local/CI build directories."""
+    """Default release outputs from local/CI build directories.
+
+    Only the versioned MSIX is a release asset — the plain
+    MediaDownloader.msix staging copy is not published.
+    """
     candidates = [
         WINDOWS_RELEASE_DIR / WINDOWS_INSTALLER_NAME,
-        WINDOWS_RELEASE_DIR / "MediaDownloader.msix",
         *sorted(WINDOWS_RELEASE_DIR.glob("MediaDownloader_*_x64.msix")),
         LINUX_RELEASE_DIR / LINUX_APPIMAGE_NAME,
         WINDOWS_RELEASE_DIR / "build-info.json",

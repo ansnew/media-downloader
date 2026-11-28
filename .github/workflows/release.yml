@@ -1,7 +1,7 @@
 name: Release
 
-# Publishes the Windows setup (.exe) and MSIX automatically:
-#   - push a version tag (v3.0.1) → build + GitHub release
+# Publishes the Windows setup (.exe), the Store MSIX, and the Linux AppImage:
+#   - push a version tag (v4.0.2) → build all three → one GitHub release
 #   - or run manually from the Actions tab (uses the version in app_flags.json)
 
 on:
@@ -14,7 +14,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-windows:
     runs-on: windows-latest
     timeout-minutes: 60
 
@@ -69,37 +69,104 @@ jobs:
         working-directory: src
         run: python -m desktop_tools.app.build_tools.msix_build
 
-      - name: Write build info and checksums
+      - name: Write build info
         working-directory: src
+        run: python -m desktop_tools.app.build_tools.release_ci write-build-info
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            release/windows/MediaDownloader_Setup.exe
+            release/windows/MediaDownloader_*_x64.msix
+            release/windows/build-info.json
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build system packages
         run: |
-          python -m desktop_tools.app.build_tools.release_ci write-build-info
-          python -m desktop_tools.app.build_tools.release_ci write-checksums
+          sudo apt-get update
+          sudo apt-get install -y libfuse2 libfuse2t64 || true
+
+      - name: Resolve release version
+        run: |
+          if [[ "$GITHUB_REF_NAME" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            version="${BASH_REMATCH[1]}"
+          else
+            version=$(python -c "import json; print(json.load(open('app_flags.json'))['versions']['media_downloader'])")
+          fi
+          echo "MD_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Release version: $version"
+
+      - name: Sync version into app_flags.json
+        working-directory: src
+        run: python -m desktop_tools.app.build_tools.release_ci sync-version
+
+      - name: Compile check
+        run: python -m compileall -q run.py src
+
+      - name: Build Linux AppImage
+        working-directory: src
+        run: python -m desktop_tools.app.build_tools.linux_appimage_build
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: release/linux/Media-Downloader-x86_64.AppImage
+          if-no-files-found: error
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-linux]
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-release'
+          merge-multiple: true
+          path: dist
+
+      - name: Show release assets
+        run: ls -la dist/
+
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum MediaDownloader_Setup.exe MediaDownloader_*_x64.msix Media-Downloader-x86_64.AppImage > SHA256SUMS.txt
 
       - name: Publish GitHub release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          if (-not ($tag -match '^v')) { $tag = "v$($env:MD_RELEASE_VERSION)" }
+          tag="$GITHUB_REF_NAME"
+          if [[ ! "$tag" =~ ^v ]]; then
+            version=$(python -c "import json; print(json.load(open('app_flags.json'))['versions']['media_downloader'])")
+            tag="v$version"
+          fi
 
-          $files = @(
-            'release/windows/MediaDownloader_Setup.exe',
-            'release/windows/MediaDownloader.msix',
-            'release/windows/build-info.json'
-          )
-          $versionedMsix = Get-ChildItem 'release/windows' -Filter 'MediaDownloader_*_x64.msix' -ErrorAction SilentlyContinue
-          foreach ($file in $versionedMsix) { $files += $file.FullName }
-          if (Test-Path 'release/SHA256SUMS.txt') { $files += 'release/SHA256SUMS.txt' }
-          $files = $files | Where-Object { Test-Path $_ } | ForEach-Object { (Resolve-Path $_).Path }
+          files=(dist/MediaDownloader_Setup.exe dist/MediaDownloader_*_x64.msix dist/Media-Downloader-x86_64.AppImage dist/SHA256SUMS.txt dist/build-info.json)
 
-          Write-Host "Release assets:"
-          $files | ForEach-Object { Write-Host "  $_" }
-
-          $existing = gh release view $tag --json id 2>$null
-          if ($existing) {
-            Write-Host "Release $tag exists — uploading assets."
-            gh release upload $tag $files --clobber
-          } else {
-            gh release create $tag $files --title "Media Downloader $tag" --generate-notes
-          }
+          if gh release view "$tag" --json id > /dev/null 2>&1; then
+            echo "Release $tag exists — uploading assets."
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" --title "Media Downloader $tag" --generate-notes
+          fi
