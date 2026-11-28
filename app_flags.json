@@ -18,7 +18,7 @@
     "record_finish": "Ctrl+Shift+S"
   },
   "versions": {
-    "media_downloader": "4.0.0",
+    "media_downloader": "4.1.0",
     "background_remover": "1.0.0"
   },
   "paths": {

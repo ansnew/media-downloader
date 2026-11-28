@@ -249,7 +249,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "4.0.0"
+    APP_VERSION_MAIN = "4.1.0"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150
@@ -1307,18 +1307,19 @@ def open_update_system(start_check=True, auto_apply=False):
 
     win = tk.Toplevel(root)
     debug_update_window = win
-    win.title("Update System")
-    win.geometry("520x420")
-    win.minsize(480, 380)
+    win.title("Check for Updates")
+    win.geometry("520x400")
+    win.minsize(480, 360)
     win.configure(bg=THEME["bg"])
     win.transient(root)
     win.protocol("WM_DELETE_WINDOW", close_debug_update_window)
+    win.bind("<Escape>", lambda _e: close_debug_update_window())
     apply_window_icon(win, app_id="needyamin.media_downloader")
 
     outer = tk.Frame(win, bg=THEME["bg"])
-    outer.pack(fill="both", expand=True, padx=18, pady=16)
+    outer.pack(fill="both", expand=True, padx=20, pady=18)
 
-    tk.Label(outer, text="Update System", font=("Segoe UI", 18, "bold"), bg=THEME["bg"], fg=THEME["fg"]).pack(anchor="w")
+    tk.Label(outer, text="Update System", font=("Segoe UI", 16, "bold"), bg=THEME["bg"], fg=THEME["primary"]).pack(anchor="w")
     tk.Label(
         outer,
         text="Checks GitHub in the background. The app stays usable while an update downloads.",
@@ -1327,7 +1328,7 @@ def open_update_system(start_check=True, auto_apply=False):
         fg=THEME["gray"],
         wraplength=470,
         justify="left",
-    ).pack(anchor="w", pady=(4, 12))
+    ).pack(anchor="w", pady=(2, 14))
 
     card = tk.Frame(outer, bg=THEME["light_gray"], highlightthickness=1, highlightbackground=THEME["border"])
     card.pack(fill="x")
@@ -1386,11 +1387,14 @@ def open_update_system(start_check=True, auto_apply=False):
             text=text,
             command=command,
             font=("Segoe UI", 9, "bold" if primary else "normal"),
-            bg=THEME["primary"] if primary else THEME["light_gray"],
+            bg=THEME["primary"] if primary else "#ffffff",
             fg="#ffffff" if primary else THEME["fg"],
             activebackground=THEME["secondary"] if primary else THEME["border"],
             activeforeground="#ffffff" if primary else THEME["fg"],
             relief="flat",
+            bd=0,
+            highlightthickness=0 if primary else 1,
+            highlightbackground=THEME["border"],
             cursor="hand2",
             padx=12,
             pady=7,
@@ -2490,6 +2494,70 @@ def build_download_details_text(record):
         details.append(f"Message: {record.last_message}")
     return "\n".join(details)
 
+_IDM_CATEGORY_EXTS = {
+    "Video": {".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".ts", ".wmv", ".m4v"},
+    "Music": {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac", ".wma", ".aiff"},
+    "Compressed": {".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso"},
+    "Programs": {".exe", ".msi", ".msix", ".appx", ".dmg", ".appimage", ".deb", ".rpm", ".apk"},
+    "Documents": {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".md"},
+    "Images": {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".ico", ".tiff", ".avif"},
+}
+
+download_list_filter_key = "all"
+download_list_search_var = None
+download_list_summary_var = None
+download_list_selected_bar = None
+download_list_sidebar_buttons = {}
+download_list_sort_col = "updated"
+download_list_sort_desc = True
+
+
+def classify_download_category(record):
+    """Classify a direct download into an IDM-style file category."""
+    if record is None:
+        return "Other"
+    name = friendly_download_name(record)
+    ext = Path(name).suffix.lower()
+    if not ext and record.url:
+        ext = Path(urlparse(record.url).path).suffix.lower()
+    for category, exts in _IDM_CATEGORY_EXTS.items():
+        if ext in exts:
+            return category
+    ctype = (getattr(record, "content_type", "") or "").lower()
+    if ctype.startswith("video/"):
+        return "Video"
+    if ctype.startswith("audio/"):
+        return "Music"
+    if ctype.startswith("image/"):
+        return "Images"
+    if "zip" in ctype or "compressed" in ctype or "archive" in ctype:
+        return "Compressed"
+    if "pdf" in ctype or "document" in ctype or ctype.startswith("text/"):
+        return "Documents"
+    return "Other"
+
+
+def _record_matches_idm_filter(record, filter_key, search_query=""):
+    if search_query:
+        q = search_query.lower()
+        haystack = f"{friendly_download_name(record)} {record.url} {record.state} {classify_download_category(record)}".lower()
+        if q not in haystack:
+            return False
+    if filter_key == "all":
+        return True
+    if filter_key == "active":
+        return record.state in {"probing", "downloading"}
+    if filter_key == "queued":
+        return record.state == "queued"
+    if filter_key == "unfinished":
+        return record.state in {"queued", "paused", "probing", "downloading"}
+    if filter_key == "completed":
+        return record.state == "completed"
+    if filter_key == "failed":
+        return record.state in {"error", "cancelled"}
+    return classify_download_category(record) == filter_key
+
+
 def update_download_list_action_states():
     """Enable or disable download-list buttons based on the current selection."""
     record = get_selected_download_record()
@@ -2504,17 +2572,36 @@ def update_download_list_action_states():
         'download_list_open_file_btn': 'normal' if selection_exists and record.final_path and Path(record.final_path).exists() else 'disabled',
         'download_list_open_folder_btn': 'normal' if selection_exists else 'disabled',
         'download_list_delete_btn': 'normal' if selection_exists else 'disabled',
+        'download_list_copy_url_btn': 'normal' if selection_exists else 'disabled',
+        'download_list_props_btn': 'normal' if selection_exists else 'disabled',
     }
     for widget_name, state in button_states.items():
         if widget_name in globals() and globals()[widget_name] is not None:
-            globals()[widget_name].config(state=state)
+            try:
+                globals()[widget_name].config(state=state)
+            except Exception:
+                pass
+
 
 def on_download_list_selection_change(event=None):
-    """Refresh details when the selected download-list item changes."""
+    """Refresh details and progress bar when the selected download-list item changes."""
     record = get_selected_download_record()
     if 'download_list_details_var' in globals() and download_list_details_var is not None:
-        download_list_details_var.set(build_download_details_text(record))
+        if record is None:
+            download_list_details_var.set("Select a download to view details, or click Add URL / Batch URLs to start.")
+        else:
+            msg = record.error_message or record.last_message or record.url
+            download_list_details_var.set(
+                f"{friendly_download_name(record)}  •  {record.state.title()}  •  {format_download_progress_text(record)}  —  {msg}"
+            )
+    if download_list_selected_bar is not None:
+        try:
+            pct = 100.0 if (record and record.state == "completed") else (record.progress_percent if record else 0.0)
+            download_list_selected_bar["value"] = pct
+        except Exception:
+            pass
     update_download_list_action_states()
+
 
 def select_download_record(record_id):
     """Select a download-list item by record ID if it exists."""
@@ -2527,36 +2614,329 @@ def select_download_record(record_id):
     download_list_tree.see(record_id)
     on_download_list_selection_change()
 
+
+def _refresh_idm_sidebar_counts(all_records):
+    labels = [
+        ("all", "All Downloads"),
+        ("unfinished", "Unfinished"),
+        ("completed", "Finished"),
+        ("active", "Downloading"),
+        ("queued", "Queued"),
+        ("failed", "Failed / Cancelled"),
+        ("Video", "Video"),
+        ("Music", "Music"),
+        ("Compressed", "Compressed"),
+        ("Programs", "Programs"),
+        ("Documents", "Documents"),
+        ("Images", "Images"),
+    ]
+    for key, title in labels:
+        btn = download_list_sidebar_buttons.get(key)
+        if btn is None:
+            continue
+        count = sum(1 for r in all_records if _record_matches_idm_filter(r, key, ""))
+        active = key == download_list_filter_key
+        try:
+            btn.configure(
+                text=f"  {title} ({count})",
+                bg="#E3F2FD" if active else THEME["light_gray"],
+                fg=THEME["secondary"] if active else THEME["fg"],
+                font=("Segoe UI", 9, "bold" if active else "normal"),
+            )
+        except Exception:
+            pass
+
+
+def _sort_download_records(records):
+    col = download_list_sort_col
+    reverse = download_list_sort_desc
+    if col == "name":
+        key_fn = lambda r: friendly_download_name(r).lower()
+    elif col == "size":
+        key_fn = lambda r: (r.total_size or r.downloaded_bytes or 0)
+    elif col == "status":
+        key_fn = lambda r: r.state.lower()
+    elif col == "progress":
+        key_fn = lambda r: 100.0 if r.state == "completed" else r.progress_percent
+    elif col == "resume":
+        key_fn = lambda r: 1 if r.supports_resume else 0
+    elif col == "category":
+        key_fn = lambda r: classify_download_category(r)
+    else:
+        key_fn = lambda r: r.updated_at
+    return sorted(records, key=key_fn, reverse=reverse)
+
+
+def sort_download_list_by(column_name):
+    """Toggle sort column/direction on the IDM download table."""
+    global download_list_sort_col, download_list_sort_desc
+    if download_list_sort_col == column_name:
+        download_list_sort_desc = not download_list_sort_desc
+    else:
+        download_list_sort_col = column_name
+        download_list_sort_desc = column_name in {"updated", "size", "progress"}
+    refresh_download_list_window()
+
+
+def set_download_list_filter(filter_key):
+    """Switch active IDM sidebar category/status filter."""
+    global download_list_filter_key
+    download_list_filter_key = filter_key
+    refresh_download_list_window()
+
+
 def refresh_download_list_window():
     """Refresh the IDM-style download list window contents."""
     if 'download_list_window' not in globals() or download_list_window is None or not download_list_window.winfo_exists():
         return
     manager = initialize_direct_download_manager()
+    all_records = manager.get_records()
+    _refresh_idm_sidebar_counts(all_records)
+
+    search_query = download_list_search_var.get().strip() if download_list_search_var is not None else ""
+    visible_records = [r for r in all_records if _record_matches_idm_filter(r, download_list_filter_key, search_query)]
+    visible_records = _sort_download_records(visible_records)
+
     previous_selection = get_selected_download_record_id()
     download_list_tree.delete(*download_list_tree.get_children())
 
-    for record in manager.get_records():
+    for record in visible_records:
+        tag = f"state_{record.state}"
         download_list_tree.insert(
             "",
             "end",
             iid=record.id,
             values=(
-                record.state.title(),
                 friendly_download_name(record),
-                format_download_percent(record),
                 format_download_progress_text(record),
+                record.state.title(),
+                format_download_percent(record),
+                "Yes" if record.supports_resume else "No",
+                classify_download_category(record),
                 format_download_timestamp(record.updated_at),
             ),
+            tags=(tag,),
         )
+
+    if download_list_summary_var is not None:
+        total = len(all_records)
+        active = sum(1 for r in all_records if r.state in {"probing", "downloading"})
+        done = sum(1 for r in all_records if r.state == "completed")
+        unfinished = sum(1 for r in all_records if r.state in {"queued", "paused", "probing", "downloading"})
+        download_list_summary_var.set(f"Total: {total}   |   Active: {active}   |   Finished: {done}   |   Unfinished: {unfinished}")
 
     if previous_selection and download_list_tree.exists(previous_selection):
         select_download_record(previous_selection)
     elif download_list_tree.get_children():
         select_download_record(download_list_tree.get_children()[0])
     else:
-        if 'download_list_details_var' in globals() and download_list_details_var is not None:
-            download_list_details_var.set(build_download_details_text(None))
-        update_download_list_action_states()
+        on_download_list_selection_change()
+
+
+def open_batch_add_urls_dialog():
+    """IDM-style Batch Download dialog to queue multiple direct URLs at once."""
+    parent = download_list_window if download_list_window is not None and download_list_window.winfo_exists() else root
+    dlg = tk.Toplevel(parent)
+    dlg.title("Batch Add URLs")
+    dlg.configure(bg=THEME["bg"])
+    dlg.geometry("540x360")
+    dlg.resizable(False, False)
+    dlg.transient(parent)
+    apply_window_icon(dlg, app_id="needyamin.media_downloader")
+
+    outer = tk.Frame(dlg, bg=THEME["bg"], padx=18, pady=16)
+    outer.pack(fill="both", expand=True)
+
+    tk.Label(outer, text="Batch Download", font=("Segoe UI", 14, "bold"), bg=THEME["bg"], fg=THEME["primary"]).pack(anchor="w")
+    tk.Label(
+        outer,
+        text="Paste one direct file URL per line. All valid links will be added to the queue.",
+        font=("Segoe UI", 9),
+        bg=THEME["bg"],
+        fg=THEME["gray"],
+    ).pack(anchor="w", pady=(2, 10))
+
+    text_box = tk.Text(
+        outer,
+        height=10,
+        font=("Consolas", 9),
+        bg="#ffffff",
+        fg=THEME["fg"],
+        relief="flat",
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
+        padx=8,
+        pady=8,
+    )
+    text_box.pack(fill="both", expand=True)
+
+    def _queue_all():
+        lines = [line.strip() for line in text_box.get("1.0", tk.END).splitlines() if line.strip()]
+        added = 0
+        skipped = 0
+        for line in lines:
+            try:
+                validate_direct_download_url(line)
+                queue_direct_download_url(line, open_window=False)
+                added += 1
+            except Exception:
+                skipped += 1
+        dlg.destroy()
+        refresh_download_list_window()
+        if added or skipped:
+            log(f"Batch queue: added {added} URL(s)" + (f", skipped {skipped} invalid." if skipped else "."))
+
+    btn_row = tk.Frame(outer, bg=THEME["bg"])
+    btn_row.pack(fill="x", pady=(12, 0))
+    tk.Button(
+        btn_row,
+        text="Cancel",
+        command=dlg.destroy,
+        font=("Segoe UI", 9),
+        bg="#ffffff",
+        fg=THEME["fg"],
+        activebackground=THEME["border"],
+        relief="flat",
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
+        padx=14,
+        pady=6,
+        cursor="hand2",
+    ).pack(side="right", padx=(8, 0))
+    tk.Button(
+        btn_row,
+        text="Add to Queue",
+        command=_queue_all,
+        font=("Segoe UI", 9, "bold"),
+        bg=THEME["primary"],
+        fg="#ffffff",
+        activebackground=THEME["secondary"],
+        activeforeground="#ffffff",
+        relief="flat",
+        padx=16,
+        pady=6,
+        cursor="hand2",
+    ).pack(side="right")
+
+    dlg.bind("<Escape>", lambda _e: dlg.destroy())
+    dlg.after_idle(lambda: center_window(dlg, parent))
+    text_box.focus_set()
+
+
+def start_all_download_queue():
+    """IDM-style Start Queue: queue paused items and start the next download."""
+    manager = initialize_direct_download_manager()
+    resumed = 0
+    for record in manager.get_records():
+        if record.state == "paused":
+            if manager.resume_record(record.id):
+                resumed += 1
+    manager.start_next_download()
+    refresh_download_list_window()
+    log(f"Download queue started ({resumed} paused item(s) resumed)." if resumed else "Download queue started.")
+
+
+def stop_all_download_queue():
+    """IDM-style Stop All: pause active and queued downloads."""
+    manager = initialize_direct_download_manager()
+    paused = 0
+    for record in manager.get_records():
+        if record.state in {"downloading", "probing", "queued"}:
+            if manager.pause_record(record.id):
+                paused += 1
+    refresh_download_list_window()
+    log(f"Stopped/paused {paused} download(s).")
+
+
+def copy_selected_download_url():
+    """Copy the selected download's URL to clipboard."""
+    record = get_selected_download_record()
+    if record is None or not record.url:
+        return
+    try:
+        pyperclip.copy(record.url)
+        log("Copied download URL to clipboard.")
+    except Exception:
+        pass
+
+
+def show_selected_download_properties():
+    """Open an IDM-style Download Properties dialog for the selected item."""
+    record = get_selected_download_record()
+    if record is None:
+        return
+    parent = download_list_window if download_list_window is not None and download_list_window.winfo_exists() else root
+    dlg = tk.Toplevel(parent)
+    dlg.title("Download Properties")
+    dlg.configure(bg=THEME["bg"])
+    dlg.geometry("540x400")
+    dlg.resizable(False, False)
+    dlg.transient(parent)
+    apply_window_icon(dlg, app_id="needyamin.media_downloader")
+
+    outer = tk.Frame(dlg, bg=THEME["bg"], padx=20, pady=18)
+    outer.pack(fill="both", expand=True)
+
+    tk.Label(outer, text="Download Properties", font=("Segoe UI", 14, "bold"), bg=THEME["bg"], fg=THEME["primary"]).pack(anchor="w")
+    tk.Label(outer, text=friendly_download_name(record), font=("Segoe UI", 9, "bold"), bg=THEME["bg"], fg=THEME["fg"], wraplength=490, justify="left").pack(anchor="w", pady=(2, 12))
+
+    card = tk.Frame(outer, bg=THEME["light_gray"], highlightthickness=1, highlightbackground=THEME["border"], padx=14, pady=12)
+    card.pack(fill="both", expand=True)
+    card.grid_columnconfigure(1, weight=1)
+
+    props = (
+        ("Status", record.state.title()),
+        ("Category", classify_download_category(record)),
+        ("Progress", f"{format_download_percent(record)} ({format_download_progress_text(record)})"),
+        ("Resume Support", "Yes (HTTP Range supported)" if record.supports_resume else "No / Unknown"),
+        ("Added", format_download_timestamp(record.added_at)),
+        ("Last Try", format_download_timestamp(record.updated_at)),
+        ("Address (URL)", record.url),
+        ("Save Path", record.final_path or record.part_path or str(direct_output_dir)),
+        ("Message", record.error_message or record.last_message or "—"),
+    )
+    for idx, (lbl, val) in enumerate(props):
+        tk.Label(card, text=lbl, font=("Segoe UI", 9, "bold"), bg=THEME["light_gray"], fg=THEME["fg"]).grid(
+            row=idx, column=0, sticky="nw", padx=(0, 12), pady=3
+        )
+        tk.Label(card, text=val, font=("Segoe UI", 9), bg=THEME["light_gray"], fg=THEME["gray"], wraplength=340, justify="left", anchor="w").grid(
+            row=idx, column=1, sticky="ew", pady=3
+        )
+
+    footer = tk.Frame(outer, bg=THEME["bg"])
+    footer.pack(fill="x", pady=(12, 0))
+    tk.Button(
+        footer,
+        text="Copy URL",
+        command=copy_selected_download_url,
+        font=("Segoe UI", 9),
+        bg="#ffffff",
+        fg=THEME["fg"],
+        activebackground=THEME["border"],
+        relief="flat",
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
+        padx=12,
+        pady=6,
+        cursor="hand2",
+    ).pack(side="left")
+    tk.Button(
+        footer,
+        text="Close",
+        command=dlg.destroy,
+        font=("Segoe UI", 9, "bold"),
+        bg=THEME["primary"],
+        fg="#ffffff",
+        activebackground=THEME["secondary"],
+        activeforeground="#ffffff",
+        relief="flat",
+        padx=16,
+        pady=6,
+        cursor="hand2",
+    ).pack(side="right")
+
+    dlg.bind("<Escape>", lambda _e: dlg.destroy())
+    dlg.after_idle(lambda: center_window(dlg, parent))
 
 def add_current_url_to_download_list():
     """Add the current main-URL field into the direct download list."""
@@ -2629,7 +3009,8 @@ def open_selected_download_file():
         return
     target_path = Path(record.final_path)
     if not target_path.exists():
-        messagebox.showinfo("File Missing", "The downloaded file could not be found on disk.")
+        owner = download_list_window if download_list_window is not None and download_list_window.winfo_exists() else root
+        messagebox.showinfo("File Missing", "The downloaded file could not be found on disk.", parent=owner)
         return
     open_path_in_file_manager(target_path)
 
@@ -2647,7 +3028,8 @@ def delete_selected_download_record():
     if record is None:
         return
     if record.id == getattr(get_direct_download_manager(), "active_record_id", None) and record.state in {"probing", "downloading"}:
-        messagebox.showinfo("Download Busy", "Cancel or pause the active direct download before deleting it.")
+        owner = download_list_window if download_list_window is not None and download_list_window.winfo_exists() else root
+        messagebox.showinfo("Download Busy", "Cancel or pause the active direct download before deleting it.", parent=owner)
         return
     choice = messagebox.askyesnocancel(
         "Delete Download Record",
@@ -2680,10 +3062,12 @@ def close_download_list_window():
     download_list_window = None
 
 def open_download_list_window(select_record_id=None):
-    """Open the IDM-style direct download list window."""
+    """Open the full IDM-style direct download manager window."""
     global download_list_window, download_list_tree, download_list_details_var
     global download_list_resume_btn, download_list_pause_btn, download_list_cancel_btn
     global download_list_replace_btn, download_list_open_file_btn, download_list_open_folder_btn, download_list_delete_btn
+    global download_list_copy_url_btn, download_list_props_btn
+    global download_list_search_var, download_list_summary_var, download_list_selected_bar, download_list_sidebar_buttons
 
     initialize_direct_download_manager()
     if download_list_window is not None and download_list_window.winfo_exists():
@@ -2696,127 +3080,339 @@ def open_download_list_window(select_record_id=None):
         return download_list_window
 
     download_list_window = tk.Toplevel(root)
-    download_list_window.title("Download List")
+    download_list_window.title("Download Manager")
     download_list_window.configure(bg=THEME['bg'])
-    download_list_window.geometry("1160x700")
-    download_list_window.minsize(980, 560)
+    download_list_window.geometry("1180x720")
+    download_list_window.minsize(980, 580)
     apply_window_icon(download_list_window, app_id="needyamin.media_downloader")
     download_list_window.protocol("WM_DELETE_WINDOW", close_download_list_window)
     download_list_window.grid_rowconfigure(1, weight=1)
     download_list_window.grid_columnconfigure(0, weight=1)
 
-    def make_download_list_button(parent, text, command, *, bg, fg="white", active_bg=None, disabled_fg="#E2E8F0", compact=False):
-        button = tk.Button(
-            parent,
-            text=text,
-            command=command,
-            bg=bg,
-            fg=fg,
-            activebackground=active_bg or bg,
-            activeforeground=fg,
-            disabledforeground=disabled_fg,
-            font=('Segoe UI', 10, 'bold'),
-            relief='flat',
-            bd=0,
-            cursor='hand2',
-            padx=10 if compact else 14,
-            pady=6 if compact else 8,
-            highlightthickness=0,
-        )
-        return button
-
-    header = tk.Frame(download_list_window, bg=THEME['light_gray'])
-    header.grid(row=0, column=0, sticky="ew", padx=14, pady=(14, 8))
-    header.grid_columnconfigure(0, weight=1)
-
-    tk.Label(
-        header,
-        text="📋 Download List",
-        font=('Segoe UI', 13, 'bold'),
+    # ── IDM Top Action Toolbar ────────────────────────────────────────
+    toolbar = tk.Frame(
+        download_list_window,
         bg=THEME['light_gray'],
-        fg=THEME['fg'],
-    ).grid(row=0, column=0, sticky="w", padx=10, pady=(8, 2))
-
-    tk.Label(
-        header,
-        text="IDM-style queue: add links, resume/pause, replace broken URLs, and manage history.",
-        font=('Segoe UI', 8),
-        bg=THEME['light_gray'],
-        fg=THEME['gray'],
-    ).grid(row=1, column=0, sticky="w", padx=10, pady=(0, 8))
-
-    actions = tk.Frame(download_list_window, bg=THEME['bg'])
-    actions.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 14))
-    actions.grid_rowconfigure(2, weight=1)
-    actions.grid_columnconfigure(0, weight=1)
-
-    toolbar = tk.Frame(actions, bg=THEME['light_gray'])
-    toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        highlightthickness=1,
+        highlightbackground=THEME['border'],
+    )
+    toolbar.grid(row=0, column=0, sticky="ew")
     toolbar.grid_columnconfigure(1, weight=1)
 
-    left_toolbar = tk.Frame(toolbar, bg=THEME['light_gray'])
-    left_toolbar.grid(row=0, column=0, sticky="w", padx=8, pady=8)
-    make_download_list_button(left_toolbar, "➕ Add Current URL", add_current_url_to_download_list, bg='#2563EB', active_bg='#1D4ED8', compact=True).pack(side='left', padx=(0, 6))
-    make_download_list_button(left_toolbar, "🔗 Add URL", prompt_add_url_to_download_list, bg='#1D4ED8', active_bg='#1E40AF', compact=True).pack(side='left', padx=(0, 6))
+    left_bar = tk.Frame(toolbar, bg=THEME['light_gray'])
+    left_bar.grid(row=0, column=0, sticky="w", padx=10, pady=6)
 
-    download_list_resume_btn = make_download_list_button(left_toolbar, "▶ Resume", resume_selected_download_record, bg='#0891B2', active_bg='#0E7490', compact=True)
-    download_list_resume_btn.pack(side='left', padx=(0, 6))
-    download_list_pause_btn = make_download_list_button(left_toolbar, "⏸ Pause", pause_selected_download_record, bg='#D97706', active_bg='#B45309', compact=True)
-    download_list_pause_btn.pack(side='left', padx=(0, 6))
-    download_list_cancel_btn = make_download_list_button(left_toolbar, "✖ Cancel", cancel_selected_download_record, bg='#DC2626', active_bg='#B91C1C', compact=True)
-    download_list_cancel_btn.pack(side='left', padx=(0, 6))
-    download_list_replace_btn = make_download_list_button(left_toolbar, "🔄 Replace Link", replace_selected_download_link, bg='#7C3AED', active_bg='#6D28D9', compact=True)
-    download_list_replace_btn.pack(side='left')
+    def _idm_tool_btn(parent, icon, label, command, *, accent=None, fg=None):
+        is_colored = accent is not None
+        bg_color = accent if is_colored else "#ffffff"
+        text_color = fg if fg is not None else ("#ffffff" if is_colored else THEME["fg"])
+        hover_bg = THEME["secondary"] if accent == THEME["primary"] else (
+            "#388E3C" if accent == THEME["success"] else (
+                "#F57C00" if accent == "#FF9800" else (
+                    "#D32F2F" if accent == THEME["error"] else THEME["border"]
+                )
+            )
+        )
+        return tk.Button(
+            parent,
+            text=f"{icon}\n{label}",
+            command=command,
+            bg=bg_color,
+            fg=text_color,
+            activebackground=hover_bg,
+            activeforeground=text_color,
+            disabledforeground="#BDBDBD" if not is_colored else "#E0E0E0",
+            font=("Segoe UI", 8, "bold"),
+            relief="flat",
+            bd=0,
+            highlightthickness=0 if is_colored else 1,
+            highlightbackground=THEME["border"],
+            cursor="hand2",
+            padx=10,
+            pady=5,
+            width=9,
+        )
 
-    right_toolbar = tk.Frame(toolbar, bg=THEME['light_gray'])
-    right_toolbar.grid(row=0, column=1, sticky="e", padx=8, pady=8)
-    download_list_open_file_btn = make_download_list_button(right_toolbar, "📄 Open File", open_selected_download_file, bg='#334155', active_bg='#1E293B', compact=True)
-    download_list_open_file_btn.pack(side='left', padx=(0, 6))
-    download_list_open_folder_btn = make_download_list_button(right_toolbar, "📁 Open Folder", open_selected_download_folder, bg='#475569', active_bg='#334155', compact=True)
-    download_list_open_folder_btn.pack(side='left', padx=(0, 6))
-    download_list_delete_btn = make_download_list_button(right_toolbar, "🗑 Delete", delete_selected_download_record, bg='#92400E', active_bg='#78350F', compact=True)
-    download_list_delete_btn.pack(side='left', padx=(0, 6))
-    make_download_list_button(right_toolbar, "🧹 Clear Done", clear_finished_download_records, bg='#64748B', active_bg='#475569', compact=True).pack(side='left', padx=(0, 6))
-    make_download_list_button(right_toolbar, "🔄 Refresh", refresh_download_list_window, bg='#0F766E', active_bg='#0F5F59', compact=True).pack(side='left')
+    _idm_tool_btn(left_bar, "＋", "Add URL", prompt_add_url_to_download_list, accent=THEME["primary"]).pack(side="left", padx=(0, 4))
+    _idm_tool_btn(left_bar, "⊞", "Batch URLs", open_batch_add_urls_dialog).pack(side="left", padx=(0, 8))
 
-    tree_frame = tk.Frame(actions, bg=THEME['light_gray'])
-    tree_frame.grid(row=2, column=0, sticky="nsew")
+    download_list_resume_btn = _idm_tool_btn(left_bar, "▶", "Resume", resume_selected_download_record, accent=THEME["success"])
+    download_list_resume_btn.pack(side="left", padx=(0, 4))
+    download_list_pause_btn = _idm_tool_btn(left_bar, "⏸", "Pause", pause_selected_download_record, accent="#FF9800")
+    download_list_pause_btn.pack(side="left", padx=(0, 4))
+    download_list_cancel_btn = _idm_tool_btn(left_bar, "■", "Stop", cancel_selected_download_record, accent=THEME["error"])
+    download_list_cancel_btn.pack(side="left", padx=(0, 8))
+
+    _idm_tool_btn(left_bar, "⏩", "Start Queue", start_all_download_queue).pack(side="left", padx=(0, 4))
+    _idm_tool_btn(left_bar, "⏹", "Stop All", stop_all_download_queue).pack(side="left", padx=(0, 8))
+
+    download_list_delete_btn = _idm_tool_btn(left_bar, "✕", "Delete", delete_selected_download_record)
+    download_list_delete_btn.pack(side="left", padx=(0, 4))
+    _idm_tool_btn(left_bar, "🧹", "Clear Done", clear_finished_download_records).pack(side="left", padx=(0, 4))
+    _idm_tool_btn(left_bar, "⚙", "Options", lambda: open_settings_window(parent=download_list_window)).pack(side="left")
+
+    # Right side of toolbar: Search filter
+    search_wrap = tk.Frame(toolbar, bg=THEME["light_gray"])
+    search_wrap.grid(row=0, column=1, sticky="e", padx=12, pady=6)
+    tk.Label(search_wrap, text="Search:", font=("Segoe UI", 9, "bold"), bg=THEME["light_gray"], fg=THEME["gray"]).pack(side="left", padx=(0, 6))
+    download_list_search_var = tk.StringVar(value="")
+    search_entry = tk.Entry(
+        search_wrap,
+        textvariable=download_list_search_var,
+        font=("Segoe UI", 9),
+        bg="#ffffff",
+        fg=THEME["fg"],
+        relief="flat",
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
+        width=22,
+    )
+    search_entry.pack(side="left", ipady=4)
+    search_entry.bind("<KeyRelease>", lambda _e: refresh_download_list_window())
+
+    # ── Main Split Body: IDM Left Sidebar + Download Table ────────────
+    body = tk.Frame(download_list_window, bg=THEME["bg"])
+    body.grid(row=1, column=0, sticky="nsew")
+    body.grid_rowconfigure(0, weight=1)
+    body.grid_columnconfigure(1, weight=1)
+
+    sidebar = tk.Frame(
+        body,
+        bg=THEME["light_gray"],
+        width=205,
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
+    )
+    sidebar.grid(row=0, column=0, sticky="ns")
+    sidebar.grid_propagate(False)
+
+    download_list_sidebar_buttons = {}
+
+    def _sidebar_heading(text):
+        tk.Label(
+            sidebar,
+            text=text,
+            font=("Segoe UI", 8, "bold"),
+            bg=THEME["light_gray"],
+            fg=THEME["gray"],
+            anchor="w",
+        ).pack(fill="x", padx=12, pady=(12, 4))
+
+    def _sidebar_item(key, label):
+        btn = tk.Button(
+            sidebar,
+            text=f"  {label}",
+            command=lambda k=key: set_download_list_filter(k),
+            font=("Segoe UI", 9),
+            bg=THEME["light_gray"],
+            fg=THEME["fg"],
+            activebackground="#E3F2FD",
+            activeforeground=THEME["secondary"],
+            relief="flat",
+            bd=0,
+            anchor="w",
+            padx=8,
+            pady=5,
+            cursor="hand2",
+        )
+        btn.pack(fill="x", padx=6, pady=1)
+        download_list_sidebar_buttons[key] = btn
+
+    _sidebar_heading("QUEUE & STATUS")
+    for key, label in (
+        ("all", "All Downloads"),
+        ("unfinished", "Unfinished"),
+        ("completed", "Finished"),
+        ("active", "Downloading"),
+        ("queued", "Queued"),
+        ("failed", "Failed / Cancelled"),
+    ):
+        _sidebar_item(key, label)
+
+    _sidebar_heading("CATEGORIES")
+    for key, label in (
+        ("Video", "Video"),
+        ("Music", "Music"),
+        ("Compressed", "Compressed"),
+        ("Programs", "Programs"),
+        ("Documents", "Documents"),
+        ("Images", "Images"),
+    ):
+        _sidebar_item(key, label)
+
+    # ── Right Panel: Treeview + Selected-Item Bar ─────────────────────
+    right_panel = tk.Frame(body, bg=THEME["bg"])
+    right_panel.grid(row=0, column=1, sticky="nsew", padx=10, pady=10)
+    right_panel.grid_rowconfigure(0, weight=1)
+    right_panel.grid_columnconfigure(0, weight=1)
+
+    tree_frame = tk.Frame(
+        right_panel,
+        bg="#ffffff",
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
+    )
+    tree_frame.grid(row=0, column=0, sticky="nsew")
     tree_frame.grid_rowconfigure(0, weight=1)
     tree_frame.grid_columnconfigure(0, weight=1)
 
-    columns = ("status", "name", "progress", "size", "updated")
+    columns = ("name", "size", "status", "progress", "resume", "category", "updated")
     download_list_tree = ttk.Treeview(tree_frame, columns=columns, show="headings", selectmode="browse")
-    download_list_tree.heading("status", text="📌 Status")
-    download_list_tree.heading("name", text="📄 Name")
-    download_list_tree.heading("progress", text="📶 Progress")
-    download_list_tree.heading("size", text="💾 Size")
-    download_list_tree.heading("updated", text="🕒 Updated")
-    download_list_tree.column("status", width=130, anchor="w")
-    download_list_tree.column("name", width=420, anchor="w")
-    download_list_tree.column("progress", width=120, anchor="center")
-    download_list_tree.column("size", width=170, anchor="center")
-    download_list_tree.column("updated", width=170, anchor="center")
+    col_specs = (
+        ("name", "File Name", 300, "w"),
+        ("size", "Size", 130, "center"),
+        ("status", "Status", 110, "center"),
+        ("progress", "Progress", 85, "center"),
+        ("resume", "Resume", 70, "center"),
+        ("category", "Category", 90, "center"),
+        ("updated", "Last Try Date", 145, "center"),
+    )
+    for col_id, col_text, col_w, col_anchor in col_specs:
+        download_list_tree.heading(col_id, text=col_text, command=lambda c=col_id: sort_download_list_by(c))
+        download_list_tree.column(col_id, width=col_w, anchor=col_anchor)
+
+    download_list_tree.tag_configure("state_downloading", foreground=THEME["primary"])
+    download_list_tree.tag_configure("state_probing", foreground=THEME["primary"])
+    download_list_tree.tag_configure("state_completed", foreground=THEME["success"])
+    download_list_tree.tag_configure("state_paused", foreground="#E65100")
+    download_list_tree.tag_configure("state_error", foreground=THEME["error"])
+    download_list_tree.tag_configure("state_cancelled", foreground=THEME["gray"])
+    download_list_tree.tag_configure("state_queued", foreground=THEME["fg"])
+
     download_list_tree.grid(row=0, column=0, sticky="nsew")
     download_list_tree.bind("<<TreeviewSelect>>", on_download_list_selection_change)
+
+    def _on_row_double_click(_event=None):
+        rec = get_selected_download_record()
+        if rec is None:
+            return
+        if rec.state == "completed" and rec.final_path and Path(rec.final_path).exists():
+            open_selected_download_file()
+        elif rec.state in {"queued", "paused", "error", "cancelled"}:
+            resume_selected_download_record()
+
+    download_list_tree.bind("<Double-1>", _on_row_double_click)
+
+    # IDM Right-click context menu
+    ctx_menu = tk.Menu(download_list_tree, tearoff=0)
+    ctx_menu.add_command(label="Resume Download", command=resume_selected_download_record)
+    ctx_menu.add_command(label="Pause Download", command=pause_selected_download_record)
+    ctx_menu.add_command(label="Cancel Download", command=cancel_selected_download_record)
+    ctx_menu.add_separator()
+    ctx_menu.add_command(label="Open File", command=open_selected_download_file)
+    ctx_menu.add_command(label="Open Containing Folder", command=open_selected_download_folder)
+    ctx_menu.add_separator()
+    ctx_menu.add_command(label="Copy Download URL", command=copy_selected_download_url)
+    ctx_menu.add_command(label="Replace Download Link...", command=replace_selected_download_link)
+    ctx_menu.add_command(label="Properties...", command=show_selected_download_properties)
+    ctx_menu.add_separator()
+    ctx_menu.add_command(label="Delete", command=delete_selected_download_record)
+
+    def _show_row_context_menu(event):
+        row_id = download_list_tree.identify_row(event.y)
+        if row_id:
+            select_download_record(row_id)
+            try:
+                ctx_menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                ctx_menu.grab_release()
+
+    download_list_tree.bind("<Button-3>", _show_row_context_menu)
 
     tree_scroll = ttk.Scrollbar(tree_frame, orient="vertical", command=download_list_tree.yview)
     tree_scroll.grid(row=0, column=1, sticky="ns")
     download_list_tree.configure(yscrollcommand=tree_scroll.set)
 
-    download_list_details_var = tk.StringVar(value="Ready. Select a download item to view details and actions.")
-    status_bar = tk.Label(
-        actions,
-        textvariable=download_list_details_var,
-        justify='left',
-        anchor='w',
-        bg=THEME['light_gray'],
-        fg=THEME['fg'],
-        relief='flat',
+    # ── Selected-Item Action & Progress Strip ─────────────────────────
+    detail_card = tk.Frame(
+        right_panel,
+        bg=THEME["light_gray"],
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
         padx=10,
         pady=8,
-        wraplength=980,
     )
-    status_bar.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+    detail_card.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+    detail_card.grid_columnconfigure(0, weight=1)
+
+    download_list_details_var = tk.StringVar(value="Select a download to view details, or click Add URL / Batch URLs to start.")
+    tk.Label(
+        detail_card,
+        textvariable=download_list_details_var,
+        font=("Segoe UI", 9),
+        bg=THEME["light_gray"],
+        fg=THEME["fg"],
+        anchor="w",
+        justify="left",
+        wraplength=760,
+    ).grid(row=0, column=0, sticky="ew")
+
+    download_list_selected_bar = ttk.Progressbar(
+        detail_card,
+        style="Modern.Horizontal.TProgressbar",
+        orient="horizontal",
+        mode="determinate",
+        maximum=100,
+    )
+    download_list_selected_bar.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+
+    quick_btns = tk.Frame(detail_card, bg=THEME["light_gray"])
+    quick_btns.grid(row=0, column=1, rowspan=2, sticky="e", padx=(12, 0))
+
+    def _quick_btn(text, command):
+        return tk.Button(
+            quick_btns,
+            text=text,
+            command=command,
+            font=("Segoe UI", 8, "bold"),
+            bg="#ffffff",
+            fg=THEME["fg"],
+            activebackground=THEME["border"],
+            disabledforeground="#BDBDBD",
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=THEME["border"],
+            padx=9,
+            pady=5,
+            cursor="hand2",
+        )
+
+    download_list_open_file_btn = _quick_btn("Open File", open_selected_download_file)
+    download_list_open_file_btn.pack(side="left", padx=(0, 4))
+    download_list_open_folder_btn = _quick_btn("Open Folder", open_selected_download_folder)
+    download_list_open_folder_btn.pack(side="left", padx=(0, 4))
+    download_list_copy_url_btn = _quick_btn("Copy URL", copy_selected_download_url)
+    download_list_copy_url_btn.pack(side="left", padx=(0, 4))
+    download_list_replace_btn = _quick_btn("Replace Link", replace_selected_download_link)
+    download_list_replace_btn.pack(side="left", padx=(0, 4))
+    download_list_props_btn = _quick_btn("Properties", show_selected_download_properties)
+    download_list_props_btn.pack(side="left")
+
+    # ── Bottom IDM Status Bar ─────────────────────────────────────────
+    status_footer = tk.Frame(download_list_window, bg=THEME["border"], height=28)
+    status_footer.grid(row=2, column=0, sticky="ew")
+    download_list_summary_var = tk.StringVar(value="Total: 0   |   Active: 0   |   Finished: 0   |   Unfinished: 0")
+    tk.Label(
+        status_footer,
+        textvariable=download_list_summary_var,
+        font=("Segoe UI", 8, "bold"),
+        bg=THEME["border"],
+        fg=THEME["fg"],
+        anchor="w",
+    ).pack(side="left", padx=12, pady=4)
+    tk.Label(
+        status_footer,
+        text="Shortcuts: Ctrl+N Add URL  •  Ctrl+F Search  •  Enter Open/Resume  •  Del Delete  •  Right-click for menu",
+        font=("Segoe UI", 8),
+        bg=THEME["border"],
+        fg=THEME["gray"],
+        anchor="e",
+    ).pack(side="right", padx=12, pady=4)
+
+    download_list_window.bind("<Delete>", lambda _e: delete_selected_download_record())
+    download_list_window.bind("<Control-n>", lambda _e: prompt_add_url_to_download_list())
+    download_list_window.bind("<Control-f>", lambda _e: search_entry.focus_set())
+    download_list_window.bind("<F5>", lambda _e: refresh_download_list_window())
 
     refresh_download_list_window()
     if select_record_id:
@@ -3052,6 +3648,36 @@ def is_packaged_auto_update_enabled():
     return bool(updates.get("packaged_auto_update", True))
 
 
+def _fetch_latest_release_via_redirect(base_result):
+    """Fallback release check using GitHub's web redirect (no REST API rate limit)."""
+    latest_web_url = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest"
+    headers = {"User-Agent": f"Media-Downloader/{CURRENT_VERSION}"}
+    resp = requests.get(latest_web_url, headers=headers, timeout=15, allow_redirects=True)
+    if resp.status_code != 200:
+        return None
+    final_url = str(resp.url or "")
+    match = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    if not match:
+        return None
+    tag_name = unquote(match.group(1)).strip()
+    latest_version = tag_name.lstrip("vV").strip()
+    if not latest_version:
+        return None
+    comparison = get_version_comparison_info(latest_version, CURRENT_VERSION)
+    release_stub = {"tag_name": tag_name, "html_url": final_url, "assets": []}
+    updated = dict(base_result)
+    updated.update({
+        "ok": True,
+        "error": None,
+        "release": release_stub,
+        "latest_version": latest_version,
+        "is_newer": bool(comparison.get("is_newer")),
+        "comparison": comparison.get("message") or "",
+        "release_url": final_url,
+    })
+    return updated
+
+
 def fetch_latest_release_info():
     """Fetch the latest GitHub release without blocking the UI thread."""
     result = {
@@ -3070,6 +3696,9 @@ def fetch_latest_release_info():
     try:
         response = requests.get(GITHUB_API_URL, headers=get_update_headers(), timeout=15)
         if response.status_code != 200:
+            fallback = _fetch_latest_release_via_redirect(result)
+            if fallback is not None:
+                return fallback
             result["error"] = f"GitHub returned HTTP {response.status_code}."
             return result
         release = response.json()
@@ -3093,6 +3722,12 @@ def fetch_latest_release_info():
         })
         return result
     except requests.exceptions.RequestException as exc:
+        try:
+            fallback = _fetch_latest_release_via_redirect(result)
+            if fallback is not None:
+                return fallback
+        except Exception:
+            pass
         result["error"] = f"Network error: {exc}"
         return result
     except Exception as exc:
@@ -3234,7 +3869,7 @@ def check_updates_on_startup(user_initiated=False):
         if not info.get("ok"):
             app_update_log(info.get("error") or "Update check failed.")
             refresh_update_system_ui(info, apply_enabled=False)
-            if user_initiated:
+            if user_initiated and _update_system_widgets() is None:
                 show_error_threadsafe(
                     "Update Check Failed",
                     f"{info.get('error') or 'Could not check for updates.'}\n\nPlease check your internet connection.",
@@ -3727,24 +4362,30 @@ def _ffmpeg_status_text():
     return str(current), f"{source}  ·  {status}", True
 
 
-def open_ffmpeg_settings():
+def open_ffmpeg_settings(parent=None):
     """Compact FFmpeg path and install dialog."""
     global _ffmpeg_settings_window, _ffmpeg_settings_progress
 
+    owner = parent if (parent is not None and parent.winfo_exists()) else root
+
     if _ffmpeg_settings_window is not None and _ffmpeg_settings_window.winfo_exists():
+        try:
+            _ffmpeg_settings_window.transient(owner)
+        except Exception:
+            pass
         _ffmpeg_settings_window.lift()
         _ffmpeg_settings_window.focus_force()
         return _ffmpeg_settings_window
 
-    win = tk.Toplevel(root)
+    win = tk.Toplevel(owner)
     _ffmpeg_settings_window = win
-    win.title("FFmpeg")
+    win.title("FFmpeg Settings")
     win.configure(bg=THEME["bg"])
     win.resizable(False, False)
-    apply_window_icon(win)
-    win.transient(root)
+    apply_window_icon(win, app_id="needyamin.media_downloader")
+    win.transient(owner)
 
-    def close_window():
+    def close_window(_event=None):
         global _ffmpeg_settings_window, _ffmpeg_settings_progress
         _ffmpeg_settings_progress = None
         try:
@@ -3755,6 +4396,7 @@ def open_ffmpeg_settings():
             _ffmpeg_settings_window = None
 
     win.protocol("WM_DELETE_WINDOW", close_window)
+    win.bind("<Escape>", close_window)
 
     path_var = tk.StringVar()
     status_var = tk.StringVar()
@@ -3778,13 +4420,16 @@ def open_ffmpeg_settings():
             text=text,
             command=command,
             font=("Segoe UI", 9, "bold" if primary else "normal"),
-            bg=THEME["primary"] if primary else THEME["light_gray"],
+            bg=THEME["primary"] if primary else "#ffffff",
             fg="#ffffff" if primary else THEME["fg"],
             activebackground=THEME["secondary"] if primary else THEME["border"],
             activeforeground="#ffffff" if primary else THEME["fg"],
             relief="flat",
-            padx=8,
-            pady=5,
+            bd=0,
+            highlightthickness=0 if primary else 1,
+            highlightbackground=THEME["border"],
+            padx=12,
+            pady=6,
             cursor="hand2",
         )
 
@@ -3842,91 +4487,136 @@ def open_ffmpeg_settings():
     def open_download_page():
         webbrowser.open(FFMPEG_DOWNLOAD_PAGE)
 
-    pad = {"padx": 14, "pady": 0}
-    tk.Label(win, text="FFmpeg", font=("Segoe UI", 14, "bold"), fg=THEME["fg"], bg=THEME["bg"]).pack(
-        anchor="w", padx=14, pady=(14, 2)
-    )
-    status_label = tk.Label(win, textvariable=status_var, font=("Segoe UI", 9), fg=THEME["primary"], bg=THEME["bg"])
-    status_label.pack(anchor="w", **pad)
+    outer = tk.Frame(win, bg=THEME["bg"])
+    outer.pack(fill="both", expand=True, padx=20, pady=18)
 
+    tk.Label(
+        outer,
+        text="FFmpeg Settings",
+        font=("Segoe UI", 16, "bold"),
+        fg=THEME["primary"],
+        bg=THEME["bg"],
+    ).pack(anchor="w")
+    status_label = tk.Label(
+        outer,
+        textvariable=status_var,
+        font=("Segoe UI", 9, "bold"),
+        fg=THEME["primary"],
+        bg=THEME["bg"],
+    )
+    status_label.pack(anchor="w", pady=(2, 14))
+
+    def _make_card(title):
+        tk.Label(
+            outer,
+            text=title,
+            font=("Segoe UI", 10, "bold"),
+            fg=THEME["fg"],
+            bg=THEME["bg"],
+        ).pack(anchor="w", pady=(0, 4))
+        card = tk.Frame(
+            outer,
+            bg=THEME["light_gray"],
+            highlightthickness=1,
+            highlightbackground=THEME["border"],
+            highlightcolor=THEME["border"],
+            padx=14,
+            pady=12,
+        )
+        card.pack(fill="x", pady=(0, 12))
+        return card
+
+    # ── Current Executable Card ───────────────────────────────────────
+    exec_card = _make_card("Current Executable")
     path_box = tk.Label(
-        win,
+        exec_card,
         textvariable=path_var,
-        font=("Segoe UI", 9),
+        font=("Consolas", 9),
         fg=THEME["fg"],
-        bg=THEME["light_gray"],
+        bg="#ffffff",
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
         justify="left",
-        wraplength=400,
+        wraplength=430,
         anchor="w",
-        padx=8,
-        pady=6,
+        padx=10,
+        pady=8,
     )
-    path_box.pack(fill="x", padx=14, pady=(8, 8))
+    path_box.pack(fill="x", pady=(0, 10))
 
-    path_row = tk.Frame(win, bg=THEME["bg"])
-    path_row.pack(fill="x", padx=14, pady=(0, 10))
+    path_row = tk.Frame(exec_card, bg=THEME["light_gray"])
+    path_row.pack(fill="x")
     path_row.columnconfigure(0, weight=1)
     path_row.columnconfigure(1, weight=1)
-    _small_button(path_row, "Change path", change_path, primary=True).grid(row=0, column=0, sticky="ew", padx=(0, 4))
-    _small_button(path_row, "Restore default", restore_default_path).grid(row=0, column=1, sticky="ew", padx=(4, 0))
+    _small_button(path_row, "Choose ffmpeg.exe...", change_path, primary=True).grid(row=0, column=0, sticky="ew", padx=(0, 5))
+    _small_button(path_row, "Restore Auto-detect", restore_default_path).grid(row=0, column=1, sticky="ew", padx=(5, 0))
 
-    tk.Label(win, text="Install if needed", font=("Segoe UI", 10, "bold"), fg=THEME["fg"], bg=THEME["bg"]).pack(
-        anchor="w", padx=14, pady=(2, 2)
-    )
+    # ── Install & Update Card ─────────────────────────────────────────
+    install_card = _make_card("Install & Update")
     tk.Label(
-        win,
-        text=f"Windows: winget install {FFMPEG_WINGET_PACKAGE}\nOr download from ffmpeg.org and add bin to PATH",
+        install_card,
+        text=f"Windows: winget install {FFMPEG_WINGET_PACKAGE}\nOr download from ffmpeg.org and add bin to PATH.",
         font=("Segoe UI", 9),
         fg=THEME["gray"],
-        bg=THEME["bg"],
+        bg=THEME["light_gray"],
         justify="left",
-    ).pack(anchor="w", padx=14, pady=(0, 8))
+    ).pack(anchor="w", pady=(0, 10))
 
-    install_row = tk.Frame(win, bg=THEME["bg"])
-    install_row.pack(fill="x", padx=14)
+    install_row = tk.Frame(install_card, bg=THEME["light_gray"])
+    install_row.pack(fill="x")
     install_row.columnconfigure(0, weight=1)
     install_row.columnconfigure(1, weight=1)
     if IS_WINDOWS:
-        _small_button(install_row, "Install with winget", run_winget_install, primary=True).grid(
-            row=0, column=0, sticky="ew", padx=(0, 4), pady=(0, 6)
+        _small_button(install_row, "Install with winget", run_winget_install).grid(
+            row=0, column=0, sticky="ew", padx=(0, 5), pady=(0, 6)
         )
-        _small_button(install_row, "Copy command", copy_winget_command).grid(
-            row=0, column=1, sticky="ew", padx=(4, 0), pady=(0, 6)
+        _small_button(install_row, "Copy Command", copy_winget_command).grid(
+            row=0, column=1, sticky="ew", padx=(5, 0), pady=(0, 6)
         )
         _small_button(install_row, "Open ffmpeg.org", open_download_page).grid(
-            row=1, column=0, sticky="ew", padx=(0, 4)
+            row=1, column=0, sticky="ew", padx=(0, 5)
         )
-        _small_button(install_row, "Update bundled", force_install_or_update_ffmpeg).grid(
-            row=1, column=1, sticky="ew", padx=(4, 0)
+        _small_button(install_row, "Update Bundled", force_install_or_update_ffmpeg).grid(
+            row=1, column=1, sticky="ew", padx=(5, 0)
         )
     else:
-        _small_button(install_row, "Open ffmpeg.org", open_download_page, primary=True).grid(
-            row=0, column=0, sticky="ew", padx=(0, 4)
+        _small_button(install_row, "Open ffmpeg.org", open_download_page).grid(
+            row=0, column=0, sticky="ew", padx=(0, 5)
         )
-        _small_button(install_row, "Update bundled", force_install_or_update_ffmpeg).grid(
-            row=0, column=1, sticky="ew", padx=(4, 0)
+        _small_button(install_row, "Update Bundled", force_install_or_update_ffmpeg).grid(
+            row=0, column=1, sticky="ew", padx=(5, 0)
         )
 
-    tk.Label(win, textvariable=note_var, font=("Segoe UI", 8), fg=THEME["gray"], bg=THEME["bg"], wraplength=400, justify="left").pack(
-        anchor="w", padx=14, pady=(8, 0)
-    )
+    tk.Label(
+        outer,
+        textvariable=note_var,
+        font=("Segoe UI", 8),
+        fg=THEME["gray"],
+        bg=THEME["bg"],
+        wraplength=440,
+        justify="left",
+    ).pack(anchor="w", pady=(0, 4))
+
     _ffmpeg_settings_progress = DependencyProgressPanel(
-        win,
+        outer,
         background=THEME["bg"],
         foreground=THEME["fg"],
         muted=THEME["gray"],
         bar_style="Modern.Horizontal.TProgressbar",
-        wraplength=390,
+        wraplength=440,
         use_ttk=False,
         layout="pack",
-        layout_kwargs={"fill": "x", "padx": 14, "pady": (8, 0)},
+        layout_kwargs={"fill": "x", "pady": (4, 8)},
     )
-    _small_button(win, "Done", close_window, primary=True).pack(fill="x", padx=14, pady=(8, 14))
+
+    footer = tk.Frame(outer, bg=THEME["bg"])
+    footer.pack(fill="x", pady=(6, 0))
+    _small_button(footer, "Done", close_window, primary=True).pack(side="right")
 
     refresh_status()
     win.update_idletasks()
-    width = max(420, win.winfo_reqwidth())
-    height = max(win.winfo_reqheight() + 8, 320)
+    width = max(500, win.winfo_reqwidth())
+    height = max(win.winfo_reqheight(), 380)
     win.geometry(f"{width}x{height}")
     center_window(win, root)
     win.lift()
@@ -3934,11 +4624,13 @@ def open_ffmpeg_settings():
     return win
 
 
-def restore_default_settings():
+def restore_default_settings(parent=None):
     """Reset download folder, quality, format, and FFmpeg path to defaults."""
+    owner = parent if (parent is not None and parent.winfo_exists()) else root
     confirmed = messagebox.askyesno(
         "Restore default settings",
         "Reset download folder, quality, format, playlist options, and FFmpeg path to defaults?",
+        parent=owner,
     )
     if not confirmed:
         return
@@ -3962,7 +4654,269 @@ def restore_default_settings():
     save_app_settings()
     start_ffmpeg_background_sync(force_update=False, user_initiated=True)
     log("Restored default settings.")
-    messagebox.showinfo("Settings", "Default settings restored.")
+    messagebox.showinfo("Settings", "Default settings restored.", parent=owner)
+
+_settings_window = None
+
+_VIDEO_QUALITY_CHOICES = (
+    ("Best Quality", "best"),
+    ("1080p", "1080"),
+    ("720p", "720"),
+    ("480p", "480"),
+    ("360p", "360"),
+)
+_AUDIO_QUALITY_CHOICES = (
+    ("320 kbps", "320"),
+    ("256 kbps", "256"),
+    ("192 kbps", "192"),
+    ("128 kbps", "128"),
+    ("96 kbps", "96"),
+)
+_FORMAT_CHOICES = (
+    ("MP4", "mp4"),
+    ("WebM", "webm"),
+    ("MKV", "mkv"),
+)
+
+
+def open_settings_window(parent=None):
+    """Open a clean, organized Settings popup matching the main GUI."""
+    global _settings_window
+
+    owner = parent if (parent is not None and parent.winfo_exists()) else root
+
+    if _settings_window is not None and _settings_window.winfo_exists():
+        try:
+            _settings_window.transient(owner)
+        except Exception:
+            pass
+        _settings_window.deiconify()
+        center_window(_settings_window, owner)
+        _settings_window.lift()
+        _settings_window.focus_force()
+        return _settings_window
+
+    win = tk.Toplevel(owner)
+    _settings_window = win
+    win.title("Settings")
+    win.configure(bg=THEME["bg"])
+    win.resizable(False, False)
+    win.transient(owner)
+    apply_window_icon(win, app_id="needyamin.media_downloader")
+
+    def close_window(_event=None):
+        global _settings_window
+        try:
+            win.destroy()
+        except Exception:
+            pass
+        if _settings_window is win:
+            _settings_window = None
+
+    win.protocol("WM_DELETE_WINDOW", close_window)
+    win.bind("<Escape>", close_window)
+
+    outer = tk.Frame(win, bg=THEME["bg"])
+    outer.pack(fill="both", expand=True, padx=20, pady=18)
+
+    tk.Label(
+        outer,
+        text="Settings",
+        font=("Segoe UI", 16, "bold"),
+        bg=THEME["bg"],
+        fg=THEME["primary"],
+    ).pack(anchor="w")
+    tk.Label(
+        outer,
+        text="Configure download defaults, startup behavior, updates, and FFmpeg.",
+        font=("Segoe UI", 9),
+        bg=THEME["bg"],
+        fg=THEME["gray"],
+    ).pack(anchor="w", pady=(2, 14))
+
+    def _make_card(title):
+        tk.Label(
+            outer,
+            text=title,
+            font=("Segoe UI", 10, "bold"),
+            bg=THEME["bg"],
+            fg=THEME["fg"],
+        ).pack(anchor="w", pady=(0, 4))
+        card = tk.Frame(
+            outer,
+            bg=THEME["light_gray"],
+            highlightthickness=1,
+            highlightbackground=THEME["border"],
+            highlightcolor=THEME["border"],
+            padx=14,
+            pady=12,
+        )
+        card.pack(fill="x", pady=(0, 12))
+        return card
+
+    def _btn(parent, text, command, *, primary=False):
+        return tk.Button(
+            parent,
+            text=text,
+            command=command,
+            font=("Segoe UI", 9, "bold" if primary else "normal"),
+            bg=THEME["primary"] if primary else "#ffffff",
+            fg="#ffffff" if primary else THEME["fg"],
+            activebackground=THEME["secondary"] if primary else THEME["border"],
+            activeforeground="#ffffff" if primary else THEME["fg"],
+            relief="flat",
+            bd=0,
+            highlightthickness=0 if primary else 1,
+            highlightbackground=THEME["border"],
+            padx=14,
+            pady=6,
+            cursor="hand2",
+        )
+
+    # ── Downloads Card ────────────────────────────────────────────────
+    dl_card = _make_card("Downloads")
+    dl_card.grid_columnconfigure(1, weight=1)
+
+    vq_label_by_val = {v: k for k, v in _VIDEO_QUALITY_CHOICES}
+    vq_val_by_label = {k: v for k, v in _VIDEO_QUALITY_CHOICES}
+    aq_label_by_val = {v: k for k, v in _AUDIO_QUALITY_CHOICES}
+    aq_val_by_label = {k: v for k, v in _AUDIO_QUALITY_CHOICES}
+    fmt_label_by_val = {v: k for k, v in _FORMAT_CHOICES}
+    fmt_val_by_label = {k: v for k, v in _FORMAT_CHOICES}
+
+    vq_display = tk.StringVar(value=vq_label_by_val.get(video_quality_var.get(), "Best Quality"))
+    aq_display = tk.StringVar(value=aq_label_by_val.get(audio_quality_var.get(), "320 kbps"))
+    fmt_display = tk.StringVar(value=fmt_label_by_val.get(format_var.get(), "MP4"))
+
+    def _on_vq_selected(_event=None):
+        video_quality_var.set(vq_val_by_label.get(vq_display.get(), "best"))
+        on_video_quality_change()
+
+    def _on_aq_selected(_event=None):
+        audio_quality_var.set(aq_val_by_label.get(aq_display.get(), "320"))
+        on_audio_quality_change()
+
+    def _on_fmt_selected(_event=None):
+        format_var.set(fmt_val_by_label.get(fmt_display.get(), "mp4"))
+        on_format_change()
+
+    rows = (
+        ("Video Quality", vq_display, [k for k, _ in _VIDEO_QUALITY_CHOICES], _on_vq_selected),
+        ("Audio Quality", aq_display, [k for k, _ in _AUDIO_QUALITY_CHOICES], _on_aq_selected),
+        ("Video Format", fmt_display, [k for k, _ in _FORMAT_CHOICES], _on_fmt_selected),
+    )
+    for idx, (label_text, var, values, handler) in enumerate(rows):
+        tk.Label(
+            dl_card,
+            text=label_text,
+            font=("Segoe UI", 9, "bold"),
+            bg=THEME["light_gray"],
+            fg=THEME["fg"],
+        ).grid(row=idx, column=0, sticky="w", pady=(0 if idx == 0 else 8, 0), padx=(0, 14))
+        combo = ttk.Combobox(dl_card, textvariable=var, values=values, state="readonly", width=22)
+        combo.grid(row=idx, column=1, sticky="ew", pady=(0 if idx == 0 else 8, 0))
+        combo.bind("<<ComboboxSelected>>", handler)
+
+    tk.Label(
+        dl_card,
+        text="Download Folder",
+        font=("Segoe UI", 9, "bold"),
+        bg=THEME["light_gray"],
+        fg=THEME["fg"],
+    ).grid(row=3, column=0, sticky="w", pady=(10, 0), padx=(0, 14))
+    folder_row = tk.Frame(dl_card, bg=THEME["light_gray"])
+    folder_row.grid(row=3, column=1, sticky="ew", pady=(10, 0))
+    folder_row.grid_columnconfigure(0, weight=1)
+    tk.Label(
+        folder_row,
+        textvariable=download_path_var,
+        font=("Segoe UI", 8),
+        bg=THEME["light_gray"],
+        fg=THEME["gray"],
+        anchor="w",
+        wraplength=220,
+        justify="left",
+    ).grid(row=0, column=0, sticky="ew", padx=(0, 8))
+    _btn(folder_row, "Browse...", choose_download_folder).grid(row=0, column=1, sticky="e")
+
+    # ── System & Updates Card ─────────────────────────────────────────
+    sys_card = _make_card("System & Updates")
+    tk.Checkbutton(
+        sys_card,
+        text="Auto-start with Windows",
+        variable=auto_start_var,
+        command=toggle_auto_start,
+        state="normal" if IS_WINDOWS else "disabled",
+        font=("Segoe UI", 9),
+        bg=THEME["light_gray"],
+        fg=THEME["fg"],
+        activebackground=THEME["light_gray"],
+        activeforeground=THEME["fg"],
+        selectcolor="#ffffff",
+        highlightthickness=0,
+    ).pack(anchor="w")
+
+    tk.Checkbutton(
+        sys_card,
+        text="Auto-update yt-dlp, Pillow & rembg in background",
+        variable=auto_update_packages_var,
+        command=toggle_auto_update_packages,
+        font=("Segoe UI", 9),
+        bg=THEME["light_gray"],
+        fg=THEME["fg"],
+        activebackground=THEME["light_gray"],
+        activeforeground=THEME["fg"],
+        selectcolor="#ffffff",
+        highlightthickness=0,
+    ).pack(anchor="w", pady=(4, 8))
+
+    _btn(sys_card, "Update Libraries Now", update_libraries_now).pack(anchor="w")
+
+    # ── FFmpeg Card ───────────────────────────────────────────────────
+    ff_card = _make_card("FFmpeg")
+    ff_row = tk.Frame(ff_card, bg=THEME["light_gray"])
+    ff_row.pack(fill="x")
+    ff_status_var = tk.StringVar()
+    ff_status_lbl = tk.Label(
+        ff_row,
+        textvariable=ff_status_var,
+        font=("Segoe UI", 9, "bold"),
+        bg=THEME["light_gray"],
+    )
+    ff_status_lbl.pack(side="left")
+
+    def _refresh_ff_status():
+        _path_text, status_text, ready = _ffmpeg_status_text()
+        ff_status_var.set(status_text)
+        ff_status_lbl.configure(fg=THEME["success"] if ready else THEME["error"])
+
+    _refresh_ff_status()
+    _btn(ff_row, "Configure FFmpeg...", lambda: open_ffmpeg_settings(parent=win)).pack(side="right")
+
+    # ── Footer ────────────────────────────────────────────────────────
+    footer = tk.Frame(outer, bg=THEME["bg"])
+    footer.pack(fill="x", pady=(4, 0))
+
+    def _restore_and_sync():
+        restore_default_settings(parent=win)
+        if win.winfo_exists():
+            vq_display.set(vq_label_by_val.get(video_quality_var.get(), "Best Quality"))
+            aq_display.set(aq_label_by_val.get(audio_quality_var.get(), "320 kbps"))
+            fmt_display.set(fmt_label_by_val.get(format_var.get(), "MP4"))
+            _refresh_ff_status()
+
+    _btn(footer, "Restore Defaults", _restore_and_sync).pack(side="left")
+    _btn(footer, "Done", close_window, primary=True).pack(side="right")
+
+    win.update_idletasks()
+    w = max(500, win.winfo_reqwidth())
+    h = max(470, win.winfo_reqheight())
+    win.geometry(f"{w}x{h}")
+    center_window(win, root)
+    win.lift()
+    win.focus_force()
+    return win
+
 
 # Create menubar
 menubar = tk.Menu(root)
@@ -3974,61 +4928,17 @@ menubar.add_cascade(label="File", menu=file_menu)
 file_menu.add_command(label="Open Folder", command=open_download_folder)
 file_menu.add_command(label="Choose Folder", command=choose_download_folder)
 file_menu.add_separator()
-file_menu.add_checkbutton(
-    label="Auto-start",
-    variable=auto_start_var,
-    command=toggle_auto_start,
-    state='normal' if IS_WINDOWS else 'disabled'
-)
-file_menu.add_separator()
 file_menu.add_command(label="Exit", command=lambda: exit_application())
 
-# Settings Menu
+# Settings Menu (clean, organized popup)
+auto_update_packages_var = tk.BooleanVar(value=bool(app_settings.get('auto_update_packages', True)))
 settings_menu = tk.Menu(menubar, tearoff=0)
 menubar.add_cascade(label="Settings", menu=settings_menu)
-settings_menu.add_checkbutton(
-    label="Auto-start with Windows",
-    variable=auto_start_var,
-    command=toggle_auto_start,
-    state='normal' if IS_WINDOWS else 'disabled'
-)
-settings_menu.add_separator()
-
-# Video Quality Submenu
-video_quality_menu = tk.Menu(settings_menu, tearoff=0)
-settings_menu.add_cascade(label="Video Quality", menu=video_quality_menu)
-video_quality_menu.add_radiobutton(label="Best Quality", variable=video_quality_var, value='best', command=lambda: on_video_quality_change())
-video_quality_menu.add_radiobutton(label="1080p", variable=video_quality_var, value='1080', command=lambda: on_video_quality_change())
-video_quality_menu.add_radiobutton(label="720p", variable=video_quality_var, value='720', command=lambda: on_video_quality_change())
-video_quality_menu.add_radiobutton(label="480p", variable=video_quality_var, value='480', command=lambda: on_video_quality_change())
-video_quality_menu.add_radiobutton(label="360p", variable=video_quality_var, value='360', command=lambda: on_video_quality_change())
-
-# Audio Quality Submenu
-audio_quality_menu = tk.Menu(settings_menu, tearoff=0)
-settings_menu.add_cascade(label="Audio Quality", menu=audio_quality_menu)
-audio_quality_menu.add_radiobutton(label="320 kbps", variable=audio_quality_var, value='320', command=lambda: on_audio_quality_change())
-audio_quality_menu.add_radiobutton(label="256 kbps", variable=audio_quality_var, value='256', command=lambda: on_audio_quality_change())
-audio_quality_menu.add_radiobutton(label="192 kbps", variable=audio_quality_var, value='192', command=lambda: on_audio_quality_change())
-audio_quality_menu.add_radiobutton(label="128 kbps", variable=audio_quality_var, value='128', command=lambda: on_audio_quality_change())
-audio_quality_menu.add_radiobutton(label="96 kbps", variable=audio_quality_var, value='96', command=lambda: on_audio_quality_change())
-
-# Format Submenu
-format_menu = tk.Menu(settings_menu, tearoff=0)
-settings_menu.add_cascade(label="Format", menu=format_menu)
-format_menu.add_radiobutton(label="MP4", variable=format_var, value='mp4', command=lambda: on_format_change())
-format_menu.add_radiobutton(label="WebM", variable=format_var, value='webm', command=lambda: on_format_change())
-format_menu.add_radiobutton(label="MKV", variable=format_var, value='mkv', command=lambda: on_format_change())
-settings_menu.add_separator()
-auto_update_packages_var = tk.BooleanVar(value=bool(app_settings.get('auto_update_packages', True)))
-settings_menu.add_checkbutton(
-    label="Auto-update yt-dlp, Pillow & rembg",
-    variable=auto_update_packages_var,
-    command=toggle_auto_update_packages,
-)
-settings_menu.add_command(label="Update yt-dlp & libraries now", command=update_libraries_now)
-settings_menu.add_separator()
+settings_menu.add_command(label="Preferences...", accelerator="Ctrl+,", command=open_settings_window)
 settings_menu.add_command(label="FFmpeg...", command=open_ffmpeg_settings)
+settings_menu.add_separator()
 settings_menu.add_command(label="Restore Default Settings", command=restore_default_settings)
+root.bind("<Control-comma>", lambda _event: open_settings_window())
 
 # Tools Menu
 tools_menu = tk.Menu(menubar, tearoff=0)
@@ -5259,28 +6169,9 @@ def build_tray_menu():
         item('File', pystray.Menu(
             item('Open Folder', lambda icon=None, menu_item=None: tray_run_ui_action(open_download_folder)),
             item('Choose Folder', lambda icon=None, menu_item=None: tray_run_ui_action(choose_download_folder)),
-            item('Auto-start', tray_toggle_auto_start, checked=lambda menu_item: bool(auto_start_enabled)),
         )),
         item('Settings', pystray.Menu(
-            item('Video Quality', pystray.Menu(
-                item('Best Quality', tray_set_video_quality('best'), checked=lambda menu_item: quality_settings.get('video_quality') == 'best', radio=True),
-                item('1080p', tray_set_video_quality('1080'), checked=lambda menu_item: quality_settings.get('video_quality') == '1080', radio=True),
-                item('720p', tray_set_video_quality('720'), checked=lambda menu_item: quality_settings.get('video_quality') == '720', radio=True),
-                item('480p', tray_set_video_quality('480'), checked=lambda menu_item: quality_settings.get('video_quality') == '480', radio=True),
-                item('360p', tray_set_video_quality('360'), checked=lambda menu_item: quality_settings.get('video_quality') == '360', radio=True),
-            )),
-            item('Audio Quality', pystray.Menu(
-                item('320 kbps', tray_set_audio_quality('320'), checked=lambda menu_item: quality_settings.get('audio_quality') == '320', radio=True),
-                item('256 kbps', tray_set_audio_quality('256'), checked=lambda menu_item: quality_settings.get('audio_quality') == '256', radio=True),
-                item('192 kbps', tray_set_audio_quality('192'), checked=lambda menu_item: quality_settings.get('audio_quality') == '192', radio=True),
-                item('128 kbps', tray_set_audio_quality('128'), checked=lambda menu_item: quality_settings.get('audio_quality') == '128', radio=True),
-                item('96 kbps', tray_set_audio_quality('96'), checked=lambda menu_item: quality_settings.get('audio_quality') == '96', radio=True),
-            )),
-            item('Format', pystray.Menu(
-                item('MP4', tray_set_format('mp4'), checked=lambda menu_item: quality_settings.get('format') == 'mp4', radio=True),
-                item('WebM', tray_set_format('webm'), checked=lambda menu_item: quality_settings.get('format') == 'webm', radio=True),
-                item('MKV', tray_set_format('mkv'), checked=lambda menu_item: quality_settings.get('format') == 'mkv', radio=True),
-            )),
+            item('Preferences...', lambda icon=None, menu_item=None: tray_run_ui_action(open_settings_window)),
             item('FFmpeg...', lambda icon=None, menu_item=None: tray_run_ui_action(open_ffmpeg_settings)),
             item('Restore Default Settings', lambda icon=None, menu_item=None: tray_run_ui_action(restore_default_settings)),
         )),

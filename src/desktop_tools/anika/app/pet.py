@@ -899,34 +899,19 @@ class DesktopPet(tk.Tk):
         self.x = self.winfo_x() + dx
         self.y = self.winfo_y() + dy
 
-        if self.pet_config.get("boundary_keep"):
-            screen_wl, screen_wt, screen_wr, screen_wb = get_work_area()
-            max_y = self._max_y_above_taskbar(screen_wb)
-            bl, bt, br, bb = self.get_boundaries()
-
-            pos = self._safe_pointer_xy()
-            if pos is None:
-                px, py = self.x + event.x, self.y + event.y
-            else:
-                px, py = pos
-
-            exit_side = pointer_exit_side(px, py, screen_wl, screen_wt, screen_wr, screen_wb)
-            allow_offscreen = self.pet_config.get("edge_hide_enabled") and exit_side is not None
-
-            if allow_offscreen:
-                self._drag_cursor_offscreen = True
-                self._drag_exit_side = exit_side
-                peek = max(28, int(BASE_SPRITE_HEIGHT * float(self.pet_config.get("scale") or 1.4) * 0.08))
-                if exit_side == "left":
-                    self.x = max(screen_wl - self.width + peek, self.x)
-                elif exit_side == "right":
-                    self.x = min(screen_wr - peek, self.x)
-                elif exit_side == "top":
-                    self.y = max(screen_wt - self.height + peek, self.y)
-                self.y = min(self.y, max_y)
-            else:
-                self.x = max(bl, min(self.x, br))
-                self.y = max(bt, min(self.y, bb))
+        screen_wl, screen_wt, screen_wr, screen_wb = get_work_area()
+        char_w, char_h = self._sprite_metrics("dragged")
+        off_l = (self.width - char_w) // 2
+        off_t = self.height - char_h - 10
+        # Allow dragging Anika smoothly right up to and partway past ALL 4 edges
+        margin_x = int(char_w * 0.72)
+        margin_y = int(char_h * 0.72)
+        min_x = screen_wl - off_l - margin_x
+        max_x = screen_wr - off_l - char_w + margin_x
+        min_y = screen_wt - off_t - margin_y
+        max_y = screen_wb - off_t - char_h + margin_y
+        self.x = max(min_x, min(self.x, max_x))
+        self.y = max(min_y, min(self.y, max_y))
 
         self.geometry(f"+{self.x}+{self.y}")
 
@@ -964,67 +949,55 @@ class DesktopPet(tk.Tk):
         if dist_moved < 5:
             self.vx = 0
             self.vy = 0
-            # Simple click — check hide state first
-            if self.state == "hide":
-                self.particles.add_hearts(self.width / 2, self.height / 2, count=15)
-                self.show_speech_bubble("😂 তুমি আমাকে খুঁজে পেয়েছো!\n(You found me!)", duration=3000)
-                wl, wt, wr, wb = self.get_boundaries()
-                if self.peek_edge == "left":
-                    self.x += 100
-                elif self.peek_edge == "right":
-                    self.x -= 100
-                elif self.peek_edge == "top":
-                    self.y += 100
-                self.geometry(f"+{self.x}+{self.y}")
-                self.set_state("laugh")
+            # Simple click — check hide/peek state first
+            if self.state in ("hide", "peek"):
+                self._pop_out_from_peek_or_hide(clicked=True)
                 return
 
             play_sound("click")
 
-            # Personality-weighted random click reaction
+            # Personality-weighted random click reaction (shy + playful variety)
             roll = random.random()
             self.particles.add_sparks(self.width / 2, self.height / 2, count=10)
 
-            if roll < 0.20:
+            if roll < 0.34:
                 self.set_state("blush")
-            elif roll < 0.38:
+            elif roll < 0.48:
                 self.set_state("laugh")
-            elif roll < 0.52:
-                self.set_state("dance")
-            elif roll < 0.64:
-                self.set_state("broom")
-            elif roll < 0.76:
-                self.set_state("action")
-            elif roll < 0.84:
+            elif roll < 0.58:
                 self.set_state("love")
-            elif roll < 0.90:
-                self.set_state("party")
+            elif roll < 0.67:
+                self.set_state("selfie")
+            elif roll < 0.75:
+                self.set_state("dance")
+            elif roll < 0.82:
+                self.set_state("music")
+            elif roll < 0.88:
+                self.set_state("coffee")
+            elif roll < 0.94:
+                self.set_state("broom")
             else:
-                self.set_state("shocked")
-                self.show_speech_bubble(
-                    "😲 ওরে বাবারে! চমকে দিলে তো!\n(Oh my! You startled me!)", duration=2000
-                )
+                self.set_state("party")
         else:
             wl, wt, wr, wb = get_work_area()
-            drop = None
-            if self.pet_config.get("edge_hide_enabled"):
-                drop = self._classify_drag_drop(wl, wt, wr, wb)
-            else:
-                bl, bt, br, bb = self.get_boundaries()
-                if dist_moved >= self._edge_hide_min_drag_px and self.y >= bb - 6:
-                    drop = "taskbar"
+            char_w, char_h = self._sprite_metrics("dragged")
+            sl, st, sr, sb = sprite_screen_bounds(
+                float(self.x), float(self.y), float(self.width), float(self.height),
+                float(char_w), float(char_h),
+            )
+            edge_side = None
+            if sl <= wl + 18:
+                edge_side = "left"
+            elif sr >= wr - 18:
+                edge_side = "right"
+            elif st <= wt + 18:
+                edge_side = "top"
+            elif sb >= wb + 18:
+                edge_side = "bottom"
 
-            if drop == "taskbar":
-                self._anchor_on_taskbar(wl, wt, wr, wb)
-                return
-            if drop == "hide_left":
-                self._begin_side_edge_hide("left")
-                return
-            if drop == "hide_right":
-                self._begin_side_edge_hide("right")
-                return
-            if drop == "hide_top":
-                self._begin_side_edge_hide("top")
+            if edge_side is not None and dist_moved >= 25:
+                self.is_anchored = False
+                self._handle_edge_cross_or_peek(edge_side)
                 return
 
             self.is_anchored = False
@@ -1033,6 +1006,55 @@ class DesktopPet(tk.Tk):
                 self.state = "idle"
             else:
                 self.set_state("idle")
+
+    def _handle_edge_cross_or_peek(self, crossed_side: str) -> None:
+        """Either wrap Anika to the opposite screen side or start a cute shy peek from a random side."""
+        wl, wt, wr, wb = get_work_area()
+        char_w, char_h = self._sprite_metrics("idle")
+        off_l = (self.width - char_w) // 2
+        off_t = self.height - char_h - 10
+
+        if random.random() < 0.50:
+            # Cross over to the opposite side and glide into view
+            if crossed_side == "left":
+                self.x = wr - off_l - int(char_w * 0.25)
+                self.y = max(wt - off_t + 16, min(self.y, wb - off_t - char_h - 16))
+                self.vx = -4.2
+                self.vy = random.uniform(-0.8, 0.8)
+                self.facing_left = True
+            elif crossed_side == "right":
+                self.x = wl - off_l - int(char_w * 0.75)
+                self.y = max(wt - off_t + 16, min(self.y, wb - off_t - char_h - 16))
+                self.vx = 4.2
+                self.vy = random.uniform(-0.8, 0.8)
+                self.facing_left = False
+            elif crossed_side == "top":
+                self.x = max(wl - off_l + 16, min(self.x, wr - off_l - char_w - 16))
+                self.y = wb - off_t - int(char_h * 0.25)
+                self.vx = random.uniform(-1.5, 1.5)
+                self.vy = -4.0
+                self.facing_left = self.vx < 0
+            else:
+                self.x = max(wl - off_l + 16, min(self.x, wr - off_l - char_w - 16))
+                self.y = wt - off_t - int(char_h * 0.75)
+                self.vx = random.uniform(-1.5, 1.5)
+                self.vy = 4.0
+                self.facing_left = self.vx < 0
+            self.geometry(f"+{int(self.x)}+{int(self.y)}")
+            self.state = "roam"
+            self._roam_timer = 0.0
+            self._roam_duration = random.uniform(4.5, 7.5)
+            self.particles.add_sparks(self.width / 2, self.height / 2, count=10)
+            self.show_speech_bubble(
+                "✨ এপাশ থেকে ওপাশে চলে এলাম!\n(Crossed over to the other side!)",
+                color="#bae6fd", duration=2600,
+            )
+        else:
+            # Cute & shy hide-and-seek peek from a random side after a brief beat
+            self.vx = 0
+            self.vy = 0
+            self.clear_speech_bubble()
+            self.set_state("peek")
 
     def _trigger_annoyed(self):
         """Anika gets annoyed from rapid clicking."""
@@ -1045,9 +1067,62 @@ class DesktopPet(tk.Tk):
         self.set_state("shocked")
         play_sound("error")
 
-    # ─── Pet (Scroll) ──────────────────────────────────────────────
+    def _pop_out_from_peek_or_hide(self, *, clicked: bool = False):
+        """Pop Anika out into view when touched or clicked during hide-and-seek."""
+        wl, wt, wr, wb = get_work_area()
+        edge = getattr(self, "peek_edge", "left")
+        if edge == "left":
+            self.x = max(wl + 24, self.x + 110)
+        elif edge == "right":
+            self.x = min(wr - self.width - 24, self.x - 110)
+        elif edge == "top":
+            self.y = max(wt + 24, self.y + 110)
+        elif edge == "bottom":
+            self.y = min(wb - self.height - 24, self.y - 110)
+        self.x = max(wl, min(self.x, max(wl, wr - self.width)))
+        self.y = max(wt, min(self.y, max(wt, wb - self.height)))
+        self.geometry(f"+{self.x}+{self.y}")
+        self.particles.add_hearts(self.width / 2, self.height / 2, count=12)
+        if clicked or random.random() < 0.65:
+            self.set_state("blush")
+            self.show_speech_bubble(
+                "😳 ইস! আমাকে ধরে ফেললে!\n(Eek! You caught me peeking!)",
+                color="#fda4af", duration=3000,
+            )
+        else:
+            self.set_state("laugh")
+            self.show_speech_bubble(
+                "😂 তুমি আমাকে খুঁজে পেয়েছো!\n(You found me!)",
+                color="#fde68a", duration=3000,
+            )
+
+    # ─── Pet (Hover / Scroll) ──────────────────────────────────────
     def on_mouse_enter(self, event):
-        pass
+        if self.is_dragging or self.state in ("drag", "drag_hidden", "edge_return", "sleeping"):
+            return
+        now = time.time()
+        last_touch = getattr(self, "_last_touch_react", 0.0)
+        if now - last_touch < 3.5:
+            return
+        self._last_touch_react = now
+
+        if self.state in ("peek", "hide"):
+            self._pop_out_from_peek_or_hide(clicked=False)
+            return
+
+        if self.state in ("idle", "roam", "study", "tea", "coffee", "coding", "zen"):
+            self.vx = 0
+            self.vy = 0
+            roll = random.random()
+            self.particles.add_hearts(self.width / 2, self.height / 2 + 10, count=5)
+            if roll < 0.55:
+                self.set_state("blush")
+            elif roll < 0.72:
+                self.set_state("waving")
+            elif roll < 0.86:
+                self.set_state("selfie")
+            else:
+                self.set_state("love")
 
     def on_mouse_leave(self, event):
         pass
@@ -1221,26 +1296,105 @@ class DesktopPet(tk.Tk):
                 color="#fb7185", duration=3000
             )
             self.after(4000, lambda: self.set_state("idle") if self.state == "love" else None)
+        elif state == "coffee":
+            self.vx = 0
+            self.vy = 0
+            self.particles.add_sparks(self.width / 2, self.height / 2, count=6)
+            self.show_speech_bubble(
+                "☕ এক কাপ গরম কফি আর একটু বিরতি!\n(A warm cup of coffee and a quick break!)",
+                color="#fde68a", duration=4000
+            )
+            self.after(6000, lambda: self.set_state("idle") if self.state == "coffee" else None)
+        elif state == "music":
+            self.vx = 0
+            self.vy = 0
+            self.particles.add_star_trail(self.width / 2, self.height / 2 - 20, count=8)
+            self.show_speech_bubble(
+                "🎧 দারুণ গান চলছে! মুড একদম ফ্রেশ!\n(Vibing to some great music!)",
+                color="#c4b5fd", duration=4000
+            )
+            self.after(6000, lambda: self.set_state("idle") if self.state == "music" else None)
+        elif state == "coding":
+            self.vx = 0
+            self.vy = 0
+            self.particles.add_sparks(self.width / 2, self.height / 2, count=8)
+            self.show_speech_bubble(
+                "💻 কোডিং মোড অন! বাগগুলো ভ্যানিশ করি!\n(Code mode on! Vanishing bugs with magic!)",
+                color="#bae6fd", duration=4000
+            )
+            self.after(6000, lambda: self.set_state("idle") if self.state == "coding" else None)
+        elif state == "selfie":
+            self.vx = 0
+            self.vy = 0
+            self.particles.add_confetti(self.width / 2, self.height / 2, count=10)
+            self.show_speech_bubble(
+                "✌️ চিজ! আজকের লুকটা কেমন লাগছে?\n(Cheese! How's my magical look today?)",
+                color="#fbcfe8", duration=3500
+            )
+            self.after(4500, lambda: self.set_state("idle") if self.state == "selfie" else None)
+        elif state == "roam":
+            self.is_anchored = False
+            self._roam_timer = 0.0
+            self._roam_duration = random.uniform(5.0, 9.0)
+            angle = random.choice([
+                random.uniform(-0.35, 0.35),
+                random.uniform(math.pi - 0.35, math.pi + 0.35),
+                random.uniform(math.pi / 2 - 0.55, math.pi / 2 + 0.55),
+                random.uniform(-math.pi / 2 - 0.55, -math.pi / 2 + 0.55),
+            ])
+            speed = random.uniform(3.2, 4.8)
+            self.vx = math.cos(angle) * speed
+            self.vy = math.sin(angle) * speed
+            self.facing_left = self.vx < 0
         elif state == "peek":
             self.vx = 0
             self.vy = 0
             self.clear_speech_bubble()
             wl, wt, wr, wb = get_work_area()
-            self.peek_edge = "left" if random.random() < 0.5 else "right"
+            char_w, char_h = self._sprite_metrics("peek")
+            off_l = (self.width - char_w) // 2
+            off_t = self.height - char_h - 10
+
+            prev_edge = getattr(self, "peek_edge", None)
+            choices = [e for e in ("left", "right", "top", "bottom") if e != prev_edge] or ["left", "right", "top", "bottom"]
+            self.peek_edge = random.choice(choices)
             self.peek_phase = "slide_in"
             self.peek_timer = 0.0
+            self._peek_shy_pose = False
+
             if self.peek_edge == "left":
-                self.x = wl - self.width + 10
-                self.peek_target_x = wl - self.width + 140
-                self.peek_exit_x = wl + 20
+                self.x = wl - off_l - char_w + 6
+                self.y = self._safe_randint(wt - off_t + 30, max(wt - off_t + 30, wb - off_t - char_h - 30))
+                self.peek_target_x = wl - off_l - int(char_w * 0.35)
+                self.peek_target_y = self.y
+                self.peek_exit_x = wl - off_l + 28
+                self.peek_exit_y = self.y
                 self.facing_left = False
-            else:
-                self.x = wr - 10
-                self.peek_target_x = wr - 140
-                self.peek_exit_x = wr - self.width - 20
+            elif self.peek_edge == "right":
+                self.x = wr - off_l - 6
+                self.y = self._safe_randint(wt - off_t + 30, max(wt - off_t + 30, wb - off_t - char_h - 30))
+                self.peek_target_x = wr - off_l - int(char_w * 0.65)
+                self.peek_target_y = self.y
+                self.peek_exit_x = wr - off_l - char_w - 28
+                self.peek_exit_y = self.y
                 self.facing_left = True
-            self.y = wb - self.height
-            self.geometry(f"+{self.x}+{self.y}")
+            elif self.peek_edge == "top":
+                self.x = self._safe_randint(wl - off_l + 40, max(wl - off_l + 40, wr - off_l - char_w - 40))
+                self.y = wt - off_t - char_h + 6
+                self.peek_target_x = self.x
+                self.peek_target_y = wt - off_t - int(char_h * 0.32)
+                self.peek_exit_x = self.x
+                self.peek_exit_y = wt - off_t + 28
+                self.facing_left = random.random() < 0.5
+            else:
+                self.x = self._safe_randint(wl - off_l + 40, max(wl - off_l + 40, wr - off_l - char_w - 40))
+                self.y = wb - off_t - 6
+                self.peek_target_x = self.x
+                self.peek_target_y = wb - off_t - int(char_h * 0.68)
+                self.peek_exit_x = self.x
+                self.peek_exit_y = wb - off_t - char_h - 28
+                self.facing_left = random.random() < 0.5
+            self.geometry(f"+{int(self.x)}+{int(self.y)}")
         elif state == "focus":
             self.vx = 0
             self.vy = 0
@@ -1339,7 +1493,7 @@ class DesktopPet(tk.Tk):
 
         if not self.is_dragging:
             # ─ Gravity + Window Perching ─
-            if self.pet_config.get("gravity_enabled") and self.state != "sleeping":
+            if self.pet_config.get("gravity_enabled") and self.state not in ("sleeping", "roam", "broom", "peek", "hide", "chase", "edge_return", "drag_hidden"):
                 # Find landing surface: window top or screen floor
                 pet_cx = self.x + self.width // 2
                 pet_bottom = self.y + self.height
@@ -1442,19 +1596,54 @@ class DesktopPet(tk.Tk):
                     )
                     self.after(4000, lambda: self.set_state("idle") if self.state == "happy" else None)
 
+            elif self.state == "roam":
+                self._roam_timer = getattr(self, "_roam_timer", 0.0) + 0.016
+                self.x += int(round(self.vx))
+                self.y += int(round(self.vy))
+                if abs(self.vx) > 0.2:
+                    self.facing_left = self.vx < 0
+                if config_db.get("magic_trail_enabled") and random.random() < 0.25:
+                    self.particles.add_magic_trail(self.width / 2, self.height - 30)
+
+                swl, swt, swr, swb = get_work_area()
+                char_w, char_h = self._sprite_metrics("idle")
+                sl, st, sr, sb = sprite_screen_bounds(
+                    float(self.x), float(self.y), float(self.width), float(self.height),
+                    float(char_w), float(char_h),
+                )
+                crossed = None
+                if sr < swl + 12:
+                    crossed = "left"
+                elif sl > swr - 12:
+                    crossed = "right"
+                elif sb < swt + 12:
+                    crossed = "top"
+                elif st > swb - 12:
+                    crossed = "bottom"
+
+                if crossed is not None:
+                    self._handle_edge_cross_or_peek(crossed)
+                elif self._roam_timer > getattr(self, "_roam_duration", 7.0):
+                    self.vx = 0
+                    self.vy = 0
+                    self.set_state("idle")
+
             elif self.state == "broom":
                 self.x += int(self.vx)
-                self.y = wb - 60
-                if self.x <= wl:
-                    self.x = wl
-                    self.vx = 4.5
-                    self.facing_left = False
-                    self.particles.add_sparks(self.width / 2, self.height / 2, count=8)
-                elif self.x >= wr:
-                    self.x = wr
-                    self.vx = -4.5
-                    self.facing_left = True
-                    self.particles.add_sparks(self.width / 2, self.height / 2, count=8)
+                self.y += int(self.vy)
+                swl, swt, swr, swb = get_work_area()
+                if self.x + self.width < swl + 15:
+                    if random.random() < 0.45:
+                        self.set_state("peek")
+                    else:
+                        self.x = swr - 20
+                        self.particles.add_sparks(self.width / 2, self.height / 2, count=8)
+                elif self.x > swr - 15:
+                    if random.random() < 0.45:
+                        self.set_state("peek")
+                    else:
+                        self.x = swl - self.width + 20
+                        self.particles.add_sparks(self.width / 2, self.height / 2, count=8)
                 # Magic trail during broom flight
                 if config_db.get("magic_trail_enabled") and random.random() < 0.4:
                     self.particles.add_magic_trail(self.width / 2, self.height - 30)
@@ -1502,55 +1691,88 @@ class DesktopPet(tk.Tk):
                             self._finish_edge_jump_scare()
 
             elif self.state == "peek":
+                edge = getattr(self, "peek_edge", "left")
+                vertical = edge in ("top", "bottom")
+                shy_lines = (
+                    "🙈 উঁকি~ আমাকে দেখতে পাচ্ছো? লজ্জা লাগছে!\n(Peek-a-boo~ Can you see me? I'm shy!)",
+                    "😳 লুকোচুরি খেলছি... চুপিচুপি দেখছি তোমাকে!\n(Hide-and-seek... secretly peeking at you!)",
+                    "💕 উঁকি মারছি! ধরতে পারবে?\n(Peeking out! Can you catch me?)",
+                )
                 if self.peek_phase == "slide_in":
-                    dx = self.peek_target_x - self.x
-                    if abs(dx) > 2:
-                        self.x += 3 if dx > 0 else -3
+                    if vertical:
+                        dy = self.peek_target_y - self.y
+                        if abs(dy) > 3:
+                            self.y += 4 if dy > 0 else -4
+                        else:
+                            self.y = self.peek_target_y
+                            self.peek_phase = "stay"
+                            self.peek_timer = 0.0
+                            self._peek_shy_pose = random.random() < 0.55
+                            self.particles.add_hearts(self.width / 2, self.height / 2, count=6)
+                            self.show_speech_bubble(random.choice(shy_lines), color="#fbcfe8", duration=3200)
                     else:
-                        self.x = self.peek_target_x
-                        self.peek_phase = "stay"
-                        self.peek_timer = 0.0
-                        self.particles.add_sparks(self.width / 2, self.height / 2, count=5)
-                        self.show_speech_bubble(
-                            "👀 উঁকি মারছি! কী করছো তুমি?\n(Peeking! What are you doing?)",
-                            color="#a5f3fc", duration=3000
-                        )
+                        dx = self.peek_target_x - self.x
+                        if abs(dx) > 3:
+                            self.x += 4 if dx > 0 else -4
+                        else:
+                            self.x = self.peek_target_x
+                            self.peek_phase = "stay"
+                            self.peek_timer = 0.0
+                            self._peek_shy_pose = random.random() < 0.55
+                            self.particles.add_hearts(self.width / 2, self.height / 2, count=6)
+                            self.show_speech_bubble(random.choice(shy_lines), color="#fbcfe8", duration=3200)
                 elif self.peek_phase == "stay":
                     self.peek_timer += 0.016
-                    if self.peek_timer > 3.5:
+                    if random.random() < 0.04:
+                        self.particles.add_hearts(self.width / 2, self.height / 2, count=1)
+                    if self.peek_timer > 3.6:
                         if random.random() < 0.5:
                             self.peek_phase = "slide_out"
                         else:
                             self.peek_phase = "walk_out"
+                            self._peek_shy_pose = False
                             self.clear_speech_bubble()
                             self.show_speech_bubble(
-                                "🚶 আমি বাইরে আসছি!\n(I'm coming out!)", duration=2000
+                                "😊 হিহি! এবার বের হচ্ছি!\n(Heehee! Coming out now!)",
+                                color="#fda4af", duration=2200,
                             )
                 elif self.peek_phase == "slide_out":
                     wl2, wt2, wr2, wb2 = get_work_area()
-                    target_hidden = (wl2 - self.width + 10) if self.peek_edge == "left" else (wr2 - 10)
-                    dx = target_hidden - self.x
-                    if abs(dx) > 2:
-                        self.x += 3 if dx > 0 else -3
+                    char_w, char_h = self._sprite_metrics("peek")
+                    off_l = (self.width - char_w) // 2
+                    off_t = self.height - char_h - 10
+                    if vertical:
+                        target_hidden = (wt2 - off_t - char_h + 6) if edge == "top" else (wb2 - off_t - 6)
+                        dy = target_hidden - self.y
+                        if abs(dy) > 3:
+                            self.y += 4 if dy > 0 else -4
+                        else:
+                            self.y = target_hidden
+                            self.set_state("peek")
                     else:
-                        self.x = target_hidden
-                        self.set_state("idle")
-                        self.x = int((wl2 + wr2) / 2 - self.width / 2)
-                        self.y = wb2
-                        self.geometry(f"+{self.x}+{self.y}")
-                        self.particles.add_sparks(self.width / 2, self.height / 2, count=8)
-                        self.show_speech_bubble(
-                            "🔮 তা-দা! আমি আবার চলে এসেছি!\n(Ta-da! I'm back!)",
-                            color="#c084fc", duration=2500
-                        )
+                        target_hidden = (wl2 - off_l - char_w + 6) if edge == "left" else (wr2 - off_l - 6)
+                        dx = target_hidden - self.x
+                        if abs(dx) > 3:
+                            self.x += 4 if dx > 0 else -4
+                        else:
+                            self.x = target_hidden
+                            self.set_state("peek")
                 elif self.peek_phase == "walk_out":
-                    dx = self.peek_exit_x - self.x
-                    if abs(dx) > 3:
-                        self.facing_left = dx < 0
-                        self.x += 4 if dx > 0 else -4
+                    if vertical:
+                        dy = self.peek_exit_y - self.y
+                        if abs(dy) > 4:
+                            self.y += 5 if dy > 0 else -5
+                        else:
+                            self.y = self.peek_exit_y
+                            self.set_state("roam")
                     else:
-                        self.x = self.peek_exit_x
-                        self.set_state("idle")
+                        dx = self.peek_exit_x - self.x
+                        if abs(dx) > 4:
+                            self.facing_left = dx < 0
+                            self.x += 5 if dx > 0 else -5
+                        else:
+                            self.x = self.peek_exit_x
+                            self.set_state("roam")
 
             else:
                 # Idle/sleep friction
@@ -1559,13 +1781,12 @@ class DesktopPet(tk.Tk):
                     self.facing_left = self.vx < 0
                 self.x += int(self.vx)
 
-            # Boundary enforcement
-            if self.pet_config.get("boundary_keep") and self.state not in ["drag_hidden", "edge_return"]:
-                if self.state not in ["peek", "hide"]:
-                    self.x = max(wl, min(self.x, wr))
+            # Boundary enforcement (allow roam/broom/peek/hide to cross or peek from edges)
+            if self.pet_config.get("boundary_keep") and self.state not in ["drag_hidden", "edge_return", "roam", "broom", "peek", "hide"]:
+                self.x = max(wl, min(self.x, wr))
                 self.y = max(wt, min(self.y, wb))
 
-            if self.state not in ["drag", "drag_hidden", "hide", "peek", "edge_return"]:
+            if self.state not in ["drag", "drag_hidden", "hide", "peek", "edge_return", "roam", "broom"]:
                 screen_wl, screen_wt, screen_wr, screen_wb = get_work_area()
                 char_w, char_h = self._sprite_metrics("idle")
                 _, _, _, sb = sprite_screen_bounds(
@@ -1719,19 +1940,28 @@ class DesktopPet(tk.Tk):
                         else:
                             self.set_state("idle")
                 elif self.state == "idle":
-                    if roll < 0.28:
+                    if roll < 0.24:
+                        self.set_state("roam")
+                    elif roll < 0.34:
                         self.set_state("action")
-                    elif roll < 0.28 + p.get("dance_prob", 0.07):
+                    elif roll < 0.34 + p.get("dance_prob", 0.07):
                         self.set_state("dance")
-                    elif roll < 0.40:
-                        self.set_state("study")
-                    elif roll < 0.45:
-                        self.set_state("tea")
-                    elif roll < 0.50:
+                    elif roll < 0.48:
                         self.set_state("broom")
                     elif roll < 0.56:
-                        self.set_state("blush")
+                        self.set_state("peek")
                     elif roll < 0.62:
+                        self.set_state("study")
+                    elif roll < 0.68:
+                        self.set_state("coffee")
+                    elif roll < 0.74:
+                        self.set_state("music")
+                    elif roll < 0.80:
+                        self.set_state("coding")
+                    elif roll < 0.86:
+                        self.set_state("selfie")
+                    elif roll < 0.92:
+                        self.set_state("tea")
                         self.set_state("laugh")
                     elif roll < 0.65:
                         self.set_state("peek")
@@ -1788,13 +2018,19 @@ class DesktopPet(tk.Tk):
         elif self.state == "shocked":
             img_key = "shocked"
         elif self.state in ["peek", "hide", "edge_return"]:
-            img_key = "peek"
+            if self.state == "peek" and getattr(self, "_peek_shy_pose", False):
+                img_key = "blush"
+            else:
+                img_key = "peek"
         elif self.state == "focus":
             img_key = "focus"
         elif self.happy_time > 0:
             img_key = "happy"
-        elif self.state == "chase":
-            img_key = "walk1" if int(self.anim_time * 3.0) % 2 == 0 else "walk2"
+        elif self.state in ("chase", "roam"):
+            if abs(self.vy) > abs(self.vx) * 0.75:
+                img_key = "broom"
+            else:
+                img_key = "walk1" if int(self.anim_time * 3.0) % 2 == 0 else "walk2"
         elif self.state == "dance":
             # Use static dance pose for the first 0.5s before the cycle starts
             if self.anim_time < 0.5:
@@ -1833,6 +2069,14 @@ class DesktopPet(tk.Tk):
             img_key = "zen" if "zen" in self.assets.raw_images else "tea"
         elif self.state == "love":
             img_key = "love" if "love" in self.assets.raw_images else "blush"
+        elif self.state == "coffee":
+            img_key = "coffee" if "coffee" in self.assets.raw_images else "tea"
+        elif self.state == "music":
+            img_key = "music" if "music" in self.assets.raw_images else "happy"
+        elif self.state == "coding":
+            img_key = "coding" if "coding" in self.assets.raw_images else "study"
+        elif self.state == "selfie":
+            img_key = "selfie" if "selfie" in self.assets.raw_images else "happy"
 
         elif self.state in ["drag_hidden"]:
             return  # don't render anything when hidden
@@ -1853,7 +2097,7 @@ class DesktopPet(tk.Tk):
             bob = math.sin(self.anim_time) * 3 * scale
             if self.happy_time > 0:
                 tilt = math.sin(self.anim_time * 6.0) * 3
-        elif self.state == "chase":
+        elif self.state in ("chase", "roam"):
             bob = abs(math.sin(self.anim_time * 4.0)) * 4 * scale
             tilt = math.sin(self.anim_time * 4.0) * 4
         elif self.state == "dance":
@@ -1876,6 +2120,14 @@ class DesktopPet(tk.Tk):
         elif self.state == "love":
             bob = math.sin(self.anim_time * 3.0) * 3 * scale
             tilt = math.sin(self.anim_time * 3.0) * 5
+        elif self.state in ["coffee", "coding"]:
+            bob = math.sin(self.anim_time * 1.2) * 2.5 * scale
+        elif self.state == "music":
+            bob = abs(math.sin(self.anim_time * 3.5)) * 5 * scale
+            tilt = math.sin(self.anim_time * 3.5) * 6
+        elif self.state == "selfie":
+            bob = math.sin(self.anim_time * 2.5) * 3 * scale
+            tilt = math.sin(self.anim_time * 2.5) * 4
 
         cx = self.width / 2
         cy = self.height - (char_h / 2) - 10 + bob

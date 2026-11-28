@@ -63,28 +63,28 @@ except BaseException as exc:
 background_remover_window = None
 
 BACKGROUND_REMOVER_THEME_DEFAULTS = {
-    "PRIMARY_BG": "#07111F",
-    "SURFACE_BG": "#0F1C2E",
-    "CARD_BG": "#132238",
-    "CARD_BORDER": "#243B5A",
-    "CANVAS_BG": "#091423",
-    "ACCENT": "#60A5FA",
-    "ACCENT_HOVER": "#3B82F6",
-    "SUCCESS": "#22C55E",
-    "SUCCESS_HOVER": "#16A34A",
-    "DANGER": "#EF4444",
-    "DANGER_HOVER": "#DC2626",
-    "SECONDARY_BUTTON": "#16263B",
-    "SECONDARY_BUTTON_HOVER": "#213552",
-    "SECONDARY_BUTTON_BORDER": "#345072",
-    "HEADER_BADGE_BG": "#102742",
-    "HEADER_BADGE_BORDER": "#2A4B73",
-    "TEXT_MAIN": "#F8FAFC",
-    "TEXT_MUTED": "#B6C2D5",
-    "TEXT_SOFT": "#7F91AB",
-    "DANGER_TEXT": "#FCA5A5",
-    "CHECKER_DARK": "#0C1526",
-    "CHECKER_LIGHT": "#172235",
+    "PRIMARY_BG": "#ffffff",
+    "SURFACE_BG": "#f5f5f5",
+    "CARD_BG": "#f5f5f5",
+    "CARD_BORDER": "#e0e0e0",
+    "CANVAS_BG": "#ffffff",
+    "ACCENT": "#2196F3",
+    "ACCENT_HOVER": "#1976D2",
+    "SUCCESS": "#4CAF50",
+    "SUCCESS_HOVER": "#388E3C",
+    "DANGER": "#F44336",
+    "DANGER_HOVER": "#D32F2F",
+    "SECONDARY_BUTTON": "#f5f5f5",
+    "SECONDARY_BUTTON_HOVER": "#e0e0e0",
+    "SECONDARY_BUTTON_BORDER": "#e0e0e0",
+    "HEADER_BADGE_BG": "#E3F2FD",
+    "HEADER_BADGE_BORDER": "#BBDEFB",
+    "TEXT_MAIN": "#333333",
+    "TEXT_MUTED": "#757575",
+    "TEXT_SOFT": "#9E9E9E",
+    "DANGER_TEXT": "#D32F2F",
+    "CHECKER_DARK": "#e0e0e0",
+    "CHECKER_LIGHT": "#ffffff",
 }
 BACKGROUND_REMOVER_THEME = get_tool_theme("background_remover", BACKGROUND_REMOVER_THEME_DEFAULTS)
 PRIMARY_BG = BACKGROUND_REMOVER_THEME["PRIMARY_BG"]
@@ -1101,10 +1101,10 @@ class BackgroundRemoverApp:
         self.style.configure("TFrame", background=PRIMARY_BG)
         self.style.configure("Panel.TFrame", background=CARD_BG)
         self.style.configure("Section.TFrame", background=SURFACE_BG)
-        self.style.configure("Warn.TFrame", background="#3A2A0A")
-        self.style.configure("Header.TLabel", background=PRIMARY_BG, foreground=TEXT_MAIN, font=("Segoe UI", 14, "bold"))
+        self.style.configure("Warn.TFrame", background="#FFF8E1")
+        self.style.configure("Header.TLabel", background=PRIMARY_BG, foreground=ACCENT, font=("Segoe UI", 16, "bold"))
         self.style.configure("SubHeader.TLabel", background=PRIMARY_BG, foreground=TEXT_MUTED, font=("Segoe UI", 9))
-        self.style.configure("Warn.TLabel", background="#3A2A0A", foreground="#F59E0B", font=("Segoe UI", 8), wraplength=860)
+        self.style.configure("Warn.TLabel", background="#FFF8E1", foreground="#B26A00", font=("Segoe UI", 8), wraplength=860)
         self.style.configure("FieldLabel.TLabel", background=SURFACE_BG, foreground=TEXT_MAIN, font=("Segoe UI", 9, "bold"))
         self.style.configure("Hint.TLabel", background=PRIMARY_BG, foreground=TEXT_MUTED, font=("Segoe UI", 8))
         self.style.configure("SectionHint.TLabel", background=SURFACE_BG, foreground=TEXT_MUTED, font=("Segoe UI", 8))
@@ -1112,32 +1112,33 @@ class BackgroundRemoverApp:
         self.style.configure("CardTitle.TLabel", background=CARD_BG, foreground=TEXT_MAIN, font=("Segoe UI", 9, "bold"))
         self.style.configure(
             "Modern.TCombobox",
-            fieldbackground=SECONDARY_BUTTON,
+            fieldbackground=CANVAS_BG,
             background=SECONDARY_BUTTON,
             foreground=TEXT_MAIN,
+            bordercolor=CARD_BORDER,
             arrowcolor=ACCENT,
             padding=4,
         )
         self.style.map(
             "Modern.TCombobox",
-            fieldbackground=[("readonly", SECONDARY_BUTTON)],
-            selectbackground=[("readonly", SECONDARY_BUTTON)],
+            fieldbackground=[("readonly", CANVAS_BG)],
+            selectbackground=[("readonly", CANVAS_BG)],
             selectforeground=[("readonly", TEXT_MAIN)],
             foreground=[("readonly", TEXT_MAIN)],
         )
-        self.style.configure("Accent.TButton", font=("Segoe UI", 9, "bold"), padding=(8, 6), borderwidth=0, background=ACCENT, foreground="#06111E")
-        self.style.map("Accent.TButton", background=[("active", ACCENT_HOVER), ("disabled", "#374151")])
-        self.style.configure("Secondary.TButton", font=("Segoe UI", 9), padding=(8, 6), borderwidth=0, background=SECONDARY_BUTTON, foreground=TEXT_MAIN)
-        self.style.map("Secondary.TButton", background=[("active", SECONDARY_BUTTON_HOVER), ("disabled", "#1E293B")])
-        self.style.configure("Success.TButton", font=("Segoe UI", 9, "bold"), padding=(8, 6), borderwidth=0, background=SUCCESS, foreground="#F8FFF9")
-        self.style.map("Success.TButton", background=[("active", SUCCESS_HOVER), ("disabled", "#374151")])
-        self.style.configure("Danger.TButton", font=("Segoe UI", 9), padding=(8, 6), borderwidth=0, background=DANGER, foreground="#ffffff")
-        self.style.map("Danger.TButton", background=[("active", DANGER_HOVER), ("disabled", "#374151")])
+        self.style.configure("Accent.TButton", font=("Segoe UI", 9, "bold"), padding=(10, 6), borderwidth=0, background=ACCENT, foreground="#ffffff")
+        self.style.map("Accent.TButton", background=[("active", ACCENT_HOVER), ("disabled", "#BBDEFB")], foreground=[("disabled", "#ffffff")])
+        self.style.configure("Secondary.TButton", font=("Segoe UI", 9), padding=(10, 6), borderwidth=0, background=SECONDARY_BUTTON, foreground=TEXT_MAIN)
+        self.style.map("Secondary.TButton", background=[("active", SECONDARY_BUTTON_HOVER), ("disabled", "#f5f5f5")], foreground=[("disabled", TEXT_SOFT)])
+        self.style.configure("Success.TButton", font=("Segoe UI", 9, "bold"), padding=(10, 6), borderwidth=0, background=SUCCESS, foreground="#ffffff")
+        self.style.map("Success.TButton", background=[("active", SUCCESS_HOVER), ("disabled", "#C8E6C9")], foreground=[("disabled", "#ffffff")])
+        self.style.configure("Danger.TButton", font=("Segoe UI", 9, "bold"), padding=(10, 6), borderwidth=0, background=DANGER, foreground="#ffffff")
+        self.style.map("Danger.TButton", background=[("active", DANGER_HOVER), ("disabled", "#FFCDD2")], foreground=[("disabled", "#ffffff")])
         self.style.configure(
             "Modern.Horizontal.TProgressbar",
-            troughcolor=CANVAS_BG,
+            troughcolor=SURFACE_BG,
             background=ACCENT,
-            bordercolor=CANVAS_BG,
+            bordercolor=CARD_BORDER,
             lightcolor=ACCENT,
             darkcolor=ACCENT,
             thickness=16,
@@ -1232,7 +1233,7 @@ class BackgroundRemoverApp:
         ttk.Label(card, textvariable=details_var, style="CardTitle.TLabel", foreground=TEXT_MUTED).pack(anchor="w", pady=(0, 6))
         shell = ttk.Frame(card, style="Panel.TFrame")
         shell.pack(fill="both", expand=True)
-        canvas = tk.Canvas(shell, bg=CANVAS_BG, highlightthickness=0, bd=0, height=320)
+        canvas = tk.Canvas(shell, bg=CANVAS_BG, highlightthickness=1, highlightbackground=CARD_BORDER, bd=0, height=320)
         canvas.pack(fill="both", expand=True)
         canvas.bind("<Configure>", self._schedule_preview_refresh)
         copy_button = None
@@ -1242,9 +1243,9 @@ class BackgroundRemoverApp:
                 text="⧉",
                 command=self.copy_result_image,
                 bg=ACCENT,
-                fg="#06111E",
+                fg="#ffffff",
                 activebackground=ACCENT_HOVER,
-                activeforeground="#06111E",
+                activeforeground="#ffffff",
                 relief="flat",
                 bd=0,
                 font=("Segoe UI", 14, "bold"),
@@ -1624,9 +1625,10 @@ class BackgroundRemoverApp:
             bg=CANVAS_BG,
             fg=TEXT_MAIN,
             selectbackground=ACCENT,
-            selectforeground="#06111E",
+            selectforeground="#ffffff",
             relief="flat",
-            highlightthickness=0,
+            highlightthickness=1,
+            highlightbackground=CARD_BORDER,
             font=("Segoe UI", 9),
         )
         listbox.pack(fill="both", expand=True)

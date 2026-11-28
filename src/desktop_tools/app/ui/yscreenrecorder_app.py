@@ -58,16 +58,21 @@ from desktop_tools.app.platform.hotkeys import (
 IS_WINDOWS = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 SCREENRECORDER_THEME_DEFAULTS = {
-    "TEXT_MAIN": "#F8FAFC",
-    "TEXT_MUTED": "#94A3B8",
-    "TEXT_SOFT": "#7F91AB",
-    "PANEL_BG": "#0F172A",
-    "PANEL_ALT": "#132238",
-    "PANEL_CHIP": "#172235",
-    "PANEL_BORDER": "#2B405E",
-    "ACCENT": "#38BDF8",
-    "SUCCESS": "#22C55E",
-    "DANGER": "#F43F5E",
+    "TEXT_MAIN": "#333333",
+    "TEXT_MUTED": "#757575",
+    "TEXT_SOFT": "#9E9E9E",
+    "PANEL_BG": "#ffffff",
+    "PANEL_ALT": "#f5f5f5",
+    "PANEL_CHIP": "#f5f5f5",
+    "PANEL_BORDER": "#e0e0e0",
+    "ACCENT": "#2196F3",
+    "ACCENT_HOVER": "#1976D2",
+    "SUCCESS": "#4CAF50",
+    "SUCCESS_HOVER": "#388E3C",
+    "WARNING": "#FF9800",
+    "WARNING_HOVER": "#F57C00",
+    "DANGER": "#F44336",
+    "DANGER_HOVER": "#D32F2F",
 }
 SCREENRECORDER_THEME = get_tool_theme("screen_recorder", SCREENRECORDER_THEME_DEFAULTS)
 TEXT_MAIN = SCREENRECORDER_THEME["TEXT_MAIN"]
@@ -78,11 +83,16 @@ PANEL_ALT = SCREENRECORDER_THEME["PANEL_ALT"]
 PANEL_CHIP = SCREENRECORDER_THEME["PANEL_CHIP"]
 PANEL_BORDER = SCREENRECORDER_THEME["PANEL_BORDER"]
 ACCENT = SCREENRECORDER_THEME["ACCENT"]
+ACCENT_HOVER = SCREENRECORDER_THEME.get("ACCENT_HOVER", "#1976D2")
 SUCCESS = SCREENRECORDER_THEME["SUCCESS"]
+SUCCESS_HOVER = SCREENRECORDER_THEME.get("SUCCESS_HOVER", "#388E3C")
+WARNING = SCREENRECORDER_THEME.get("WARNING", "#FF9800")
+WARNING_HOVER = SCREENRECORDER_THEME.get("WARNING_HOVER", "#F57C00")
 DANGER = SCREENRECORDER_THEME["DANGER"]
+DANGER_HOVER = SCREENRECORDER_THEME.get("DANGER_HOVER", "#D32F2F")
 RECORD_FRAME_THICKNESS = 6
 RECORD_FRAME_LIVE = DANGER
-RECORD_FRAME_PAUSED = "#F59E0B"
+RECORD_FRAME_PAUSED = WARNING
 WDA_EXCLUDEFROMCAPTURE = 0x00000011
 GWL_EXSTYLE = -20
 WS_EX_LAYERED = 0x00080000
@@ -487,10 +497,14 @@ class YScreenRecorderOverlay(tk.Toplevel):
         return chip
 
     def _button(self, parent, text, command, *, variant="secondary"):
-        # Unified button theme for a cleaner, consistent control bar.
-        bg = ACCENT
-        active_bg = "#0EA5E9"
-        fg = "#FFFFFF"
+        variants = {
+            "primary": (ACCENT, ACCENT_HOVER, "#ffffff"),
+            "success": (SUCCESS, SUCCESS_HOVER, "#ffffff"),
+            "warning": (WARNING, WARNING_HOVER, "#ffffff"),
+            "danger": (DANGER, DANGER_HOVER, "#ffffff"),
+            "secondary": (PANEL_ALT, PANEL_BORDER, TEXT_MAIN),
+        }
+        bg, active_bg, fg = variants.get(variant, variants["secondary"])
         return tk.Button(
             parent,
             text=text,
@@ -499,6 +513,7 @@ class YScreenRecorderOverlay(tk.Toplevel):
             fg=fg,
             activebackground=active_bg,
             activeforeground=fg,
+            disabledforeground=TEXT_SOFT if variant == "secondary" else "#E0E0E0",
             relief="flat",
             bd=0,
             cursor="hand2",
@@ -659,9 +674,9 @@ class YScreenRecorderOverlay(tk.Toplevel):
             if button is None:
                 continue
             if active:
-                button.configure(bg=ACCENT, fg="#031925", activebackground="#0EA5E9", activeforeground="#031925")
+                button.configure(bg=ACCENT, fg="#ffffff", activebackground=ACCENT_HOVER, activeforeground="#ffffff")
             else:
-                button.configure(bg=PANEL_ALT, fg=TEXT_MAIN, activebackground="#1B2D46", activeforeground=TEXT_MAIN)
+                button.configure(bg=PANEL_ALT, fg=TEXT_MAIN, activebackground=PANEL_BORDER, activeforeground=TEXT_MAIN)
 
     def _update_last_clip_text(self):
         if last_recording_path is not None and last_recording_path.exists():

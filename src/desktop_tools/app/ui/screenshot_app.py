@@ -60,20 +60,24 @@ STROKE_WIDTHS = [3, 6, 10]
 TEXT_SIZES = [16, 22, 30, 40]
 
 SCREENSHOT_THEME_DEFAULTS = {
-    "HUD_BG": "#0B1220",
-    "HUD_BORDER": "#253348",
-    "HUD_ACTIVE": "#38BDF8",
-    "HUD_PANEL": "#101826",
-    "HUD_TEXT": "#F8FAFC",
-    "HUD_MUTED": "#94A3B8",
-    "SELECTION_OUTLINE": "#38BDF8",
+    "HUD_BG": "#ffffff",
+    "HUD_BORDER": "#e0e0e0",
+    "HUD_ACTIVE": "#2196F3",
+    "HUD_ACTIVE_HOVER": "#1976D2",
+    "HUD_PANEL": "#ffffff",
+    "HUD_SURFACE": "#f5f5f5",
+    "HUD_TEXT": "#333333",
+    "HUD_MUTED": "#757575",
+    "SELECTION_OUTLINE": "#2196F3",
 }
 SCREENSHOT_THEME = get_tool_theme("screenshot", SCREENSHOT_THEME_DEFAULTS)
 SCREEN_DIM_ALPHA = SCREENSHOT_DIM_ALPHA
 HUD_BG = SCREENSHOT_THEME["HUD_BG"]
 HUD_BORDER = SCREENSHOT_THEME["HUD_BORDER"]
 HUD_ACTIVE = SCREENSHOT_THEME["HUD_ACTIVE"]
+HUD_ACTIVE_HOVER = SCREENSHOT_THEME.get("HUD_ACTIVE_HOVER", "#1976D2")
 HUD_PANEL = SCREENSHOT_THEME["HUD_PANEL"]
+HUD_SURFACE = SCREENSHOT_THEME.get("HUD_SURFACE", "#f5f5f5")
 HUD_TEXT = SCREENSHOT_THEME["HUD_TEXT"]
 HUD_MUTED = SCREENSHOT_THEME["HUD_MUTED"]
 SELECTION_OUTLINE = SCREENSHOT_THEME["SELECTION_OUTLINE"]
@@ -251,7 +255,7 @@ class ScreenshotOverlay(tk.Toplevel):
         self.size_value_label = tk.Label(
             size_frame,
             text="Size 6 px",
-            bg="#152238",
+            bg=HUD_SURFACE,
             fg=HUD_TEXT,
             font=("Segoe UI", 8, "bold"),
             padx=8,
@@ -354,7 +358,7 @@ class ScreenshotOverlay(tk.Toplevel):
             command=command,
             bg=HUD_PANEL,
             fg=HUD_TEXT,
-            activebackground="#152238",
+            activebackground=HUD_SURFACE,
             activeforeground=HUD_TEXT,
             relief="flat",
             bd=0,
@@ -374,10 +378,10 @@ class ScreenshotOverlay(tk.Toplevel):
             parent,
             text=text,
             command=command,
-            bg="#152238",
+            bg=HUD_SURFACE,
             fg=HUD_TEXT,
             activebackground=HUD_ACTIVE,
-            activeforeground="#031925",
+            activeforeground="#ffffff",
             relief="flat",
             bd=0,
             cursor="hand2",
@@ -396,13 +400,13 @@ class ScreenshotOverlay(tk.Toplevel):
             active = tool_name == self.active_tool
             button.configure(
                 bg=HUD_ACTIVE if active else HUD_PANEL,
-                fg="#031925" if active else HUD_TEXT,
-                activebackground=HUD_ACTIVE if active else "#152238",
-                activeforeground="#031925" if active else HUD_TEXT,
+                fg="#ffffff" if active else HUD_TEXT,
+                activebackground=HUD_ACTIVE_HOVER if active else HUD_SURFACE,
+                activeforeground="#ffffff" if active else HUD_TEXT,
             )
 
         for color, swatch in self.color_swatches:
-            swatch.configure(highlightbackground=HUD_ACTIVE if color == self.current_color else HUD_BG)
+            swatch.configure(highlightbackground=HUD_ACTIVE if color == self.current_color else HUD_BORDER)
 
         if self.size_value_label is not None:
             if self.active_tool == "text":
@@ -601,6 +605,7 @@ class ScreenshotOverlay(tk.Toplevel):
         point = self._clamp_to_selection(point)
         self.text_editor_origin = point
         font_spec = ("Segoe UI", self._current_text_size(), "bold")
+        editor_bg = "#333333" if str(self.current_color).upper() == "#FFFFFF" else HUD_PANEL
         self.text_editor = tk.Text(
             self.canvas,
             width=20,
@@ -610,8 +615,8 @@ class ScreenshotOverlay(tk.Toplevel):
             bd=0,
             relief="flat",
             highlightthickness=1,
-            highlightbackground=HUD_BORDER,
-            bg="#0F172A",
+            highlightbackground=HUD_ACTIVE,
+            bg=editor_bg,
             fg=self.current_color,
             insertbackground=self.current_color,
             font=font_spec,

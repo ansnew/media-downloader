@@ -30,6 +30,10 @@ PET_FORCE_ACTIONS: list[tuple[str, str]] = [
     ("magic", "Magic show"),
     ("zen", "Meditate"),
     ("love", "Send love"),
+    ("coffee", "Coffee break"),
+    ("music", "Listen to music"),
+    ("coding", "Code mode"),
+    ("selfie", "Strike a pose"),
 ]
 
 PET_QUIT_ACTION: tuple[str, str] = ("quit", "Quit Anika")

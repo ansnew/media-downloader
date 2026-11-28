@@ -32,29 +32,29 @@ except Exception:
 
 HUB_THEME_DEFAULTS = {
     "bg": "#ffffff",
-    "fg": "#1a1a1a",
+    "fg": "#333333",
     "primary": "#2196F3",
-    "secondary": "#1565C0",
-    "success": "#2E7D32",
-    "error": "#D32F2F",
-    "warning": "#F57F17",
-    "gray": "#424242",
-    "light_gray": "#ECEFF1",
-    "border": "#90A4AE",
+    "secondary": "#1976D2",
+    "success": "#4CAF50",
+    "error": "#F44336",
+    "warning": "#FFC107",
+    "gray": "#757575",
+    "light_gray": "#f5f5f5",
+    "border": "#e0e0e0",
 }
 HUB = get_tool_theme("media_downloader", HUB_THEME_DEFAULTS)
 
 THEME = {
     "PRIMARY_BG": HUB["bg"],
     "SURFACE_BG": HUB["light_gray"],
-    "CARD_BG": "#FAFAFA",
+    "CARD_BG": HUB["light_gray"],
     "BORDER": HUB["border"],
     "ACCENT": HUB["primary"],
     "ACCENT_HOVER": HUB["secondary"],
     "TEXT_MAIN": HUB["fg"],
     "TEXT_MUTED": HUB["gray"],
-    "BTN_SECONDARY_BG": "#E3F2FD",
-    "BTN_SECONDARY_TEXT": "#0D47A1",
+    "BTN_SECONDARY_BG": HUB["light_gray"],
+    "BTN_SECONDARY_TEXT": HUB["fg"],
     "SUCCESS": HUB["success"],
     "DANGER": HUB["error"],
 }

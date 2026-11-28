@@ -25,21 +25,25 @@ from desktop_tools.shared.ffmpeg import (
 from desktop_tools.app.config.runtime_flags import get_tool_theme
 
 IMAGE_CONVERTER_THEME_DEFAULTS = {
-    "PRIMARY_BG": "#020617",
-    "SURFACE_BG": "#081121",
-    "CARD_BG": "#0B1628",
-    "SECTION_BG": "#101C32",
-    "INPUT_BG": "#0E1A2E",
-    "INPUT_BORDER": "#334155",
-    "ACCENT": "#38BDF8",
-    "ACCENT_BG": "#0EA5E9",
-    "ACCENT_SOFT": "#082F49",
-    "ACCENT_DANGER": "#F43F5E",
-    "SUCCESS": "#22C55E",
-    "WARNING": "#F59E0B",
-    "TEXT_MAIN": "#F8FAFC",
-    "TEXT_MUTED": "#A5B4CC",
-    "TEXT_SOFT": "#64748B",
+    "PRIMARY_BG": "#ffffff",
+    "SURFACE_BG": "#e0e0e0",
+    "CARD_BG": "#ffffff",
+    "SECTION_BG": "#f5f5f5",
+    "INPUT_BG": "#ffffff",
+    "INPUT_BORDER": "#e0e0e0",
+    "ACCENT": "#2196F3",
+    "ACCENT_BG": "#2196F3",
+    "ACCENT_HOVER": "#1976D2",
+    "ACCENT_SOFT": "#E3F2FD",
+    "ACCENT_DANGER": "#F44336",
+    "ACCENT_DANGER_HOVER": "#D32F2F",
+    "SUCCESS": "#4CAF50",
+    "WARNING": "#FF9800",
+    "WARN_BG": "#FFF8E1",
+    "WARN_TEXT": "#B26A00",
+    "TEXT_MAIN": "#333333",
+    "TEXT_MUTED": "#757575",
+    "TEXT_SOFT": "#9E9E9E",
 }
 IMAGE_THEME = get_tool_theme("image_converter", IMAGE_CONVERTER_THEME_DEFAULTS)
 PRIMARY_BG = IMAGE_THEME["PRIMARY_BG"]
@@ -50,10 +54,14 @@ INPUT_BG = IMAGE_THEME["INPUT_BG"]
 INPUT_BORDER = IMAGE_THEME["INPUT_BORDER"]
 ACCENT = IMAGE_THEME["ACCENT"]
 ACCENT_BG = IMAGE_THEME["ACCENT_BG"]
+ACCENT_HOVER = IMAGE_THEME.get("ACCENT_HOVER", "#1976D2")
 ACCENT_SOFT = IMAGE_THEME["ACCENT_SOFT"]
 ACCENT_DANGER = IMAGE_THEME["ACCENT_DANGER"]
+ACCENT_DANGER_HOVER = IMAGE_THEME.get("ACCENT_DANGER_HOVER", "#D32F2F")
 SUCCESS = IMAGE_THEME["SUCCESS"]
 WARNING = IMAGE_THEME["WARNING"]
+WARN_BG = IMAGE_THEME.get("WARN_BG", "#FFF8E1")
+WARN_TEXT = IMAGE_THEME.get("WARN_TEXT", "#B26A00")
 TEXT_MAIN = IMAGE_THEME["TEXT_MAIN"]
 TEXT_MUTED = IMAGE_THEME["TEXT_MUTED"]
 TEXT_SOFT = IMAGE_THEME["TEXT_SOFT"]
@@ -439,10 +447,10 @@ class ImageConverterApp(tk.Toplevel):
         style.configure("Surface.TFrame", background=SURFACE_BG)
         style.configure("Panel.TFrame", background=CARD_BG)
         style.configure("Section.TFrame", background=SECTION_BG)
-        style.configure("Warn.TFrame", background="#3A2A0A")
-        style.configure("Header.TLabel", background=PRIMARY_BG, foreground=TEXT_MAIN, font=("Segoe UI", 14, "bold"))
+        style.configure("Warn.TFrame", background=WARN_BG)
+        style.configure("Header.TLabel", background=PRIMARY_BG, foreground=ACCENT, font=("Segoe UI", 16, "bold"))
         style.configure("SubHeader.TLabel", background=PRIMARY_BG, foreground=TEXT_MUTED, font=("Segoe UI", 9))
-        style.configure("Warn.TLabel", background="#3A2A0A", foreground=WARNING, font=("Segoe UI", 8), wraplength=480)
+        style.configure("Warn.TLabel", background=WARN_BG, foreground=WARN_TEXT, font=("Segoe UI", 8), wraplength=480)
         style.configure("FieldLabel.TLabel", background=SECTION_BG, foreground=TEXT_MAIN, font=("Segoe UI", 9, "bold"))
         style.configure(
             "Modern.TEntry",
@@ -451,13 +459,13 @@ class ImageConverterApp(tk.Toplevel):
             bordercolor=INPUT_BORDER,
             lightcolor=INPUT_BORDER,
             darkcolor=INPUT_BORDER,
-            insertcolor=TEXT_MAIN,
+            insertcolor=ACCENT,
             padding=6,
         )
         style.configure(
             "Modern.TCombobox",
             fieldbackground=INPUT_BG,
-            background=INPUT_BG,
+            background=SECTION_BG,
             foreground=TEXT_MAIN,
             bordercolor=INPUT_BORDER,
             arrowcolor=ACCENT,
@@ -470,19 +478,19 @@ class ImageConverterApp(tk.Toplevel):
             selectforeground=[("readonly", TEXT_MAIN)],
             foreground=[("readonly", TEXT_MAIN)],
         )
-        style.configure("Accent.TButton", font=("Segoe UI", 9, "bold"), padding=(8, 6), borderwidth=0, background=ACCENT_BG, foreground="#ffffff")
-        style.map("Accent.TButton", background=[("active", ACCENT), ("disabled", "#374151")], foreground=[("disabled", "#9ca3af")])
-        style.configure("Secondary.TButton", font=("Segoe UI", 9), padding=(8, 6), borderwidth=0, background=SECTION_BG, foreground=TEXT_MAIN)
-        style.map("Secondary.TButton", background=[("active", "#16233A"), ("disabled", "#1E293B")], foreground=[("disabled", "#9ca3af")])
-        style.configure("Danger.TButton", font=("Segoe UI", 9, "bold"), padding=(8, 6), borderwidth=0, background=ACCENT_DANGER, foreground="#ffffff")
-        style.map("Danger.TButton", background=[("active", "#fb7185"), ("disabled", "#374151")], foreground=[("disabled", "#9ca3af")])
-        style.configure("Treeview", background=SECTION_BG, foreground=TEXT_MAIN, fieldbackground=SECTION_BG, borderwidth=0, rowheight=26, font=("Segoe UI", 9))
-        style.configure("Treeview.Heading", background="#16233A", foreground=TEXT_MAIN, font=("Segoe UI", 8, "bold"), relief="flat", padding=4)
-        style.map("Treeview", background=[("selected", "#16233A")], foreground=[("selected", ACCENT)])
-        style.configure("Vertical.TScrollbar", background=SECTION_BG, troughcolor=PRIMARY_BG, borderwidth=0, arrowsize=0)
+        style.configure("Accent.TButton", font=("Segoe UI", 9, "bold"), padding=(10, 6), borderwidth=0, background=ACCENT_BG, foreground="#ffffff")
+        style.map("Accent.TButton", background=[("active", ACCENT_HOVER), ("disabled", "#BBDEFB")], foreground=[("disabled", "#ffffff")])
+        style.configure("Secondary.TButton", font=("Segoe UI", 9), padding=(10, 6), borderwidth=0, background=SECTION_BG, foreground=TEXT_MAIN)
+        style.map("Secondary.TButton", background=[("active", INPUT_BORDER), ("disabled", "#f5f5f5")], foreground=[("disabled", TEXT_SOFT)])
+        style.configure("Danger.TButton", font=("Segoe UI", 9, "bold"), padding=(10, 6), borderwidth=0, background=ACCENT_DANGER, foreground="#ffffff")
+        style.map("Danger.TButton", background=[("active", ACCENT_DANGER_HOVER), ("disabled", "#FFCDD2")], foreground=[("disabled", "#ffffff")])
+        style.configure("Treeview", background=CARD_BG, foreground=TEXT_MAIN, fieldbackground=CARD_BG, borderwidth=0, rowheight=26, font=("Segoe UI", 9))
+        style.configure("Treeview.Heading", background=SECTION_BG, foreground=TEXT_MAIN, font=("Segoe UI", 8, "bold"), relief="flat", padding=5)
+        style.map("Treeview", background=[("selected", ACCENT_SOFT)], foreground=[("selected", ACCENT_HOVER)])
+        style.configure("Vertical.TScrollbar", background=INPUT_BORDER, troughcolor=SECTION_BG, borderwidth=0, arrowsize=0)
         style.configure(
             "ImageConverter.Horizontal.TProgressbar",
-            troughcolor=INPUT_BG,
+            troughcolor=SECTION_BG,
             background=ACCENT_BG,
             bordercolor=INPUT_BORDER,
             lightcolor=ACCENT_BG,

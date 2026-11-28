@@ -30,7 +30,7 @@ DEFAULT_APP_FLAGS = {
         "record_finish": "Ctrl+Shift+S",
     },
     "versions": {
-        "media_downloader": "3.0.0",
+        "media_downloader": "4.1.0",
         "background_remover": "1.0.0",
     },
     "paths": {
@@ -184,7 +184,7 @@ HOTKEY_ANIKA = get_hotkey_combo(
 )
 HOTKEY_RECORD_PAUSE = get_hotkey_combo(APP_FLAGS, "record_pause", "Ctrl+Shift+P")
 HOTKEY_RECORD_FINISH = get_hotkey_combo(APP_FLAGS, "record_finish", "Ctrl+Shift+S")
-APP_VERSION_MAIN = get_version_setting("media_downloader", "3.0.0")
+APP_VERSION_MAIN = get_version_setting("media_downloader", "4.1.0")
 APP_VERSION_BG_REMOVER = get_version_setting("background_remover", "1.0.0")
 DOWNLOAD_ROOT_DIRNAME = get_path_setting("download_root_dirname", "AnsNewTech Downloads")
 SCREEN_RECORDER_OUTPUT_DIRNAME = get_path_setting("screen_recorder_output_dirname", "YScreenRecorder")

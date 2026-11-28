@@ -2,7 +2,7 @@
 
 Desktop app for downloading video and audio, queuing direct files, converting video, audio, and images, removing image backgrounds, taking screenshots, and recording the screen. Anika, a small desktop assistant, handles break reminders, today's tasks, a workday timer, and playful modes like party, magic, zen, and love.
 
-Free, MIT licensed, no account. Version 4.0.0. Windows and Linux.
+Free, MIT licensed, no account. Version 4.1.0. Windows and Linux.
 
 Site downloads use **yt-dlp**. Conversion and recording use **FFmpeg**. Background removal uses ONNX models (`u2net` by default) through rembg. Image conversion uses Pillow.
 
