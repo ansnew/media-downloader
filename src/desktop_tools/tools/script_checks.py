@@ -113,10 +113,22 @@ def check_anika_main_help() -> None:
     print("OK script: anika/main.py (module API)")
 
 
-def check_background_remover() -> None:
-    from desktop_tools.tools.bg_remover_checks import main as bg_remover_main
+def check_data_recovery() -> None:
+    from desktop_tools.tools.data_recovery_checks import main as data_recovery_main
 
-    bg_remover_main()
+    data_recovery_main()
+
+
+def check_pdf_migrator() -> None:
+    from desktop_tools.tools.pdf_migrator_checks import main as pdf_migrator_main
+
+    pdf_migrator_main()
+
+
+def check_screen_ocr() -> None:
+    from desktop_tools.tools.ocr_checks import main as ocr_main
+
+    ocr_main()
 
 
 def check_library_update() -> None:
@@ -160,7 +172,9 @@ def main() -> None:
     check_anika_main_help()
     check_anika_settings_window()
     check_anika_subprocess_launch()
-    check_background_remover()
+    check_data_recovery()
+    check_pdf_migrator()
+    check_screen_ocr()
     check_library_update()
     check_audio_converter()
     check_image_converter()

@@ -22,7 +22,9 @@ DEFAULT_APP_FLAGS = {
     "disabled_domains": [],
     "hotkeys": {
         "converter": "Ctrl+Shift+V",
-        "background_remover": "Ctrl+Shift+B",
+        "data_recovery": "Ctrl+Shift+D",
+        "pdf_migrator": "Ctrl+Shift+G",
+        "screen_ocr": "Ctrl+Shift+O",
         "screenshot": "Ctrl+Shift+Y",
         "screen_recorder": "Ctrl+Shift+R",
         "anika": "Ctrl+Shift+A",
@@ -30,8 +32,7 @@ DEFAULT_APP_FLAGS = {
         "record_finish": "Ctrl+Shift+S",
     },
     "versions": {
-        "media_downloader": "4.1.0",
-        "background_remover": "1.0.0",
+        "media_downloader": "4.1.5",
     },
     "paths": {
         "download_root_dirname": "AnsNewTech Downloads",
@@ -43,7 +44,6 @@ DEFAULT_APP_FLAGS = {
     "themes": {
         "media_downloader": {},
         "converter": {},
-        "background_remover": {},
         "screenshot": {},
         "screen_recorder": {},
     },
@@ -174,7 +174,9 @@ PROGRESS_UI_MIN_INTERVAL_MS = max(100, int(APP_FLAGS.get("progress_ui_min_interv
 MAX_LOG_LINES = max(50, int(APP_FLAGS.get("max_log_lines", 400)))
 DISABLED_DOMAINS = compute_disabled_domains(APP_FLAGS)
 HOTKEY_CONVERTER = get_hotkey_combo(APP_FLAGS, "converter", "Ctrl+Shift+V")
-HOTKEY_BACKGROUND_REMOVER = get_hotkey_combo(APP_FLAGS, "background_remover", "Ctrl+Shift+B")
+HOTKEY_DATA_RECOVERY = get_hotkey_combo(APP_FLAGS, "data_recovery", "Ctrl+Shift+D")
+HOTKEY_PDF_MIGRATOR = get_hotkey_combo(APP_FLAGS, "pdf_migrator", "Ctrl+Shift+G")
+HOTKEY_SCREEN_OCR = get_hotkey_combo(APP_FLAGS, "screen_ocr", "Ctrl+Shift+O")
 HOTKEY_SCREENSHOT = get_hotkey_combo(APP_FLAGS, "screenshot", "Ctrl+Shift+Y")
 HOTKEY_SCREENRECORDER = get_hotkey_combo(APP_FLAGS, "screen_recorder", "Ctrl+Shift+R")
 HOTKEY_ANIKA = get_hotkey_combo(
@@ -184,8 +186,7 @@ HOTKEY_ANIKA = get_hotkey_combo(
 )
 HOTKEY_RECORD_PAUSE = get_hotkey_combo(APP_FLAGS, "record_pause", "Ctrl+Shift+P")
 HOTKEY_RECORD_FINISH = get_hotkey_combo(APP_FLAGS, "record_finish", "Ctrl+Shift+S")
-APP_VERSION_MAIN = get_version_setting("media_downloader", "4.1.0")
-APP_VERSION_BG_REMOVER = get_version_setting("background_remover", "1.0.0")
+APP_VERSION_MAIN = get_version_setting("media_downloader", "4.1.5")
 DOWNLOAD_ROOT_DIRNAME = get_path_setting("download_root_dirname", "AnsNewTech Downloads")
 SCREEN_RECORDER_OUTPUT_DIRNAME = get_path_setting("screen_recorder_output_dirname", "YScreenRecorder")
 SCREENSHOT_DIM_ALPHA = float(get_ui_setting("screenshot_dim_alpha", 0.42))

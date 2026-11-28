@@ -86,9 +86,7 @@ def check_bundled_modules(root: Path) -> None:
     if not internal.is_dir():
         internal = root / "usr" / "bin"
     required = [
-        internal / "rembg",
         internal / "customtkinter",
-        internal / "onnxruntime",
         internal / "desktop_tools" / "anika",
     ]
     missing = [str(path.relative_to(root)) for path in required if not path.exists()]
@@ -99,7 +97,7 @@ def check_bundled_modules(root: Path) -> None:
         print("WARN appimage: yt_dlp folder not loose (may still be inside PYZ archive)")
     else:
         print("OK appimage: yt_dlp bundled")
-    print("OK appimage: rembg, customtkinter, onnxruntime, Anika data tree")
+    print("OK appimage: customtkinter, Anika data tree")
 
 
 def check_hub_launches(hub: Path) -> None:

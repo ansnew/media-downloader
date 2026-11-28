@@ -17,17 +17,13 @@ def check_paths() -> None:
     from desktop_tools.shared.user_data_paths import (
         ANIKA_DATA_DIRNAME,
         APP_USER_DATA_NAME,
-        REMBG_MODELS_DIRNAME,
         get_anika_user_dir,
         get_app_user_data_dir,
-        get_rembg_models_dir,
         iter_uninstall_cleanup_paths,
     )
 
     app_dir = get_app_user_data_dir()
     assert APP_USER_DATA_NAME in str(app_dir)
-    assert get_rembg_models_dir().parent == app_dir
-    assert get_rembg_models_dir().name == REMBG_MODELS_DIRNAME
     assert get_anika_user_dir().name == ANIKA_DATA_DIRNAME
 
     cleanup = iter_uninstall_cleanup_paths()

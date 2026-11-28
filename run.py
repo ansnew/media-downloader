@@ -29,6 +29,12 @@ def cleanup_legacy_app_build_dir() -> None:
 
 
 if __name__ == "__main__":
+    if "--tool=data-recovery" in sys.argv:
+        from desktop_tools.app.ui.data_recovery_app import run_standalone_data_recovery
+
+        run_standalone_data_recovery()
+        sys.exit(0)
+
     from desktop_tools.tools.media_downloader.main import run_main_app
 
     cleanup_legacy_app_build_dir()

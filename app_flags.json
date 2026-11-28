@@ -10,7 +10,9 @@
   "disabled_domains": ["youtubes.com", "facebooks.com"],
   "hotkeys": {
     "converter": "Ctrl+Shift+V",
-    "background_remover": "Ctrl+Shift+B",
+    "data_recovery": "Ctrl+Shift+D",
+    "pdf_migrator": "Ctrl+Shift+G",
+    "screen_ocr": "Ctrl+Shift+O",
     "screenshot": "Ctrl+Shift+Y",
     "screen_recorder": "Ctrl+Shift+R",
     "anika": "Ctrl+Shift+A",
@@ -18,8 +20,7 @@
     "record_finish": "Ctrl+Shift+S"
   },
   "versions": {
-    "media_downloader": "4.1.0",
-    "background_remover": "1.0.0"
+    "media_downloader": "4.1.5"
   },
   "paths": {
     "download_root_dirname": "AnsNewTech Downloads",
@@ -31,7 +32,6 @@
   "themes": {
     "media_downloader": {},
     "converter": {},
-    "background_remover": {},
     "screenshot": {},
     "screen_recorder": {}
   },

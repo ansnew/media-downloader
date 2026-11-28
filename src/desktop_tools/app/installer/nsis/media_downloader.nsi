@@ -26,7 +26,7 @@ Unicode true
 !define INNO_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{EE7A0919-7BE4-4A6D-AB0A-DBD30A51C5B4}_is1"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "4.1.0"
+  !define APP_VERSION "4.1.5"
 !endif
 !ifndef APP_VERSION_WIN
   !define APP_VERSION_WIN "${APP_VERSION}.0"
@@ -163,9 +163,7 @@ Section Uninstall
 
   ; Same user-data cleanup the previous installer performed.
   RMDir /r "$LOCALAPPDATA\Media Downloader"
-  RMDir /r "$PROFILE\.u2net"
   RMDir /r "$PROFILE\.yamos_witch_mate"
-  Delete "$TEMP\media_downloader_bg_remover_diagnostics.txt"
 
   RMDir /r "$INSTDIR"
 

@@ -153,6 +153,7 @@ def ensure_build_dependencies() -> None:
     ensure_build_virtualenv()
     ensure_python_package("PyInstaller", "pyinstaller")
     ensure_python_package("PIL", "pillow")
+    ensure_python_package("pypdf", "pypdf")
     ensure_python_package("yt_dlp", "yt-dlp")
     ensure_python_package("pyperclip", "pyperclip")
     ensure_python_package("pystray", "pystray")
@@ -160,17 +161,6 @@ def ensure_build_dependencies() -> None:
     ensure_python_package("requests", "requests")
     ensure_python_package("certifi", "certifi")
     ensure_python_package("customtkinter", "customtkinter")
-    ensure_python_package("numpy", "numpy")
-    ensure_python_package("numba", "numba")
-    ensure_python_package("llvmlite", "llvmlite")
-    ensure_python_package("rembg", "rembg")
-    ensure_python_package("onnxruntime", "onnxruntime")
-    ensure_python_package("scipy", "scipy")
-    ensure_python_package("skimage", "scikit-image")
-    ensure_python_package("pymatting", "pymatting")
-    ensure_python_package("pooch", "pooch")
-    ensure_python_package("tqdm", "tqdm")
-    ensure_python_package("jsonschema", "jsonschema")
     ensure_python_package("keyboard", "keyboard")
 
     if REQUIREMENTS_FILE.exists():
@@ -338,7 +328,7 @@ def create_appdir(bundle_dir: Path, icon_png: Path) -> Path:
                 f"  <launchable type=\"desktop-id\">{APP_DESKTOP_ID}.desktop</launchable>",
                 "  <url type=\"homepage\">https://github.com/needyamin/media-downloader</url>",
                 "  <description>",
-                "    <p>Media Downloader bundles video and audio downloads with built-in converter, background remover, screenshot, screen recorder, and Anika desktop assistant assets (Windows).</p>",
+                "    <p>Media Downloader bundles video and audio downloads with built-in converters, screenshot, screen recorder, and Anika desktop assistant assets (Windows).</p>",
                 "  </description>",
                 "  <categories>",
                 "    <category>AudioVideo</category>",

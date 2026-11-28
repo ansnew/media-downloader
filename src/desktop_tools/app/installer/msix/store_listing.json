@@ -15,20 +15,18 @@
   "category": "Productivity",
   "price": "Free",
   "age_rating": "3+",
-  "short_description": "Download files, convert video, remove backgrounds, and capture your screen from one desktop hub.",
-  "description": "Media Downloader 4K is a free desktop hub for personal media work on Windows.\n\nUse it to download files from public URLs you have the right to use, queue direct downloads, convert video formats, remove image backgrounds, take screenshots, and record your screen. Anika is an optional desktop assistant for break reminders and a focus timer.\n\nNo account is required. Processing stays on your PC. Optional tools such as FFmpeg or AI models download only when needed, with a warning first.\n\nUse this app only with content you own or are allowed to download. Do not use it to infringe copyright or break a website's terms.",
+  "short_description": "Download files, convert media, and capture your screen from one desktop hub.",
+  "description": "Media Downloader 4K is a free desktop hub for personal media work on Windows.\n\nUse it to download files from public URLs you have the right to use, queue direct downloads, convert video, audio, and image formats, take screenshots, and record your screen. Anika is an optional desktop assistant for break reminders and a focus timer.\n\nNo account is required. Processing stays on your PC. Optional tools such as FFmpeg download only when needed, with a warning first.\n\nUse this app only with content you own or are allowed to download. Do not use it to infringe copyright or break a website's terms.",
   "features": [
     "Download public media URLs you are allowed to use",
     "IDM-style download queue with pause and resume",
-    "Video converter with format change (MP4, MKV, and more)",
-    "AI background remover with optional model download",
+    "Video, audio, and image converters (MP4, MKV, MP3, PNG, WEBP, GIF, and more)",
     "Screenshot and screen recorder tools",
     "Optional Anika desktop assistant"
   ],
   "keywords": [
     "download",
     "converter",
-    "background remover",
     "screenshot",
     "screen recorder",
     "ffmpeg"

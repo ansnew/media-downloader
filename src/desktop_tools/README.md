@@ -15,7 +15,6 @@ src/desktop_tools/
 │   ├── services/                  # Service-layer orchestration helpers
 │   ├── ui/                        # Tool UIs + centralized UI entrypoints
 │   │   ├── converter_app.py
-│   │   ├── background_remover_app.py
 │   │   ├── screenshot_app.py
 │   │   ├── yscreenrecorder_app.py
 │   │   └── entrypoints.py

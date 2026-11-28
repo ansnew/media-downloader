@@ -1,6 +1,7 @@
 # Core dependencies
 yt-dlp>=2026.11.23      # Media download engine
 pillow>=13.0.0          # Image processing
+pypdf>=5.0.0            # Migrate PDF (merge PDFs & images)
 pyperclip>=1.11.0       # Clipboard operations
 pystray>=0.19.5         # System tray icon
 pywin32>=306; platform_system=="Windows"  # Windows-only APIs
@@ -9,8 +10,6 @@ requests>=2.34.2        # HTTP requests
 certifi>=2026.11.20     # SSL certificates
 customtkinter>=6.0.0    # Anika settings GUI
 keyboard>=0.13.5; platform_system=="Windows"  # Anika global hotkey (optional fallback)
-rembg>=2.0.88           # Background removal engine
-onnxruntime>=1.32.0     # rembg inference backend
 pyinstaller>=6.22.3     # Linux AppImage build flow
 
 # Platform-specific requirements (auto-installed)

@@ -42,7 +42,7 @@
   <div class="wrap">
     <nav><a href="README.md">← README</a> · <a href="privacy.html">Privacy</a></nav>
     <h1>How this project works</h1>
-    <p class="meta">Media Downloader 4.1.0 · Python desktop app</p>
+    <p class="meta">Media Downloader 4.1.5 · Python desktop app</p>
 
     <div class="ok">
       <strong>The app is the Python program you start with <code>python run.py</code>.</strong>
@@ -61,8 +61,8 @@
     <h2 id="start">How to start the app</h2>
     <p>From the project folder in PowerShell or a terminal:</p>
     <pre>python run.py</pre>
-    <p><code>run.py</code> adds <code>src</code> to the Python path and calls <code>desktop_tools.tools.media_downloader.main.run_main_app</code>. That opens the hub you already know: downloads, converter, background remover, screenshot, recorder, and Anika.</p>
-    <p>The runtime packages are listed in <code>src/desktop_tools/app/requirements.txt</code>: Pillow, pyperclip, pystray, validators, CustomTkinter, keyboard, yt-dlp, rembg, onnxruntime, and the libraries those pull in. Install them with:</p>
+    <p><code>run.py</code> adds <code>src</code> to the Python path and calls <code>desktop_tools.tools.media_downloader.main.run_main_app</code>. That opens the hub you already know: downloads, converters, screenshot, recorder, and Anika.</p>
+    <p>The runtime packages are listed in <code>src/desktop_tools/app/requirements.txt</code>: Pillow, pyperclip, pystray, validators, CustomTkinter, keyboard, yt-dlp, and the libraries those pull in. Install them with:</p>
     <pre>pip install -r src/desktop_tools/app/requirements.txt</pre>
     <p><code>tkinter</code> ships with Python on Windows; on Linux install your distribution's python3-tk package.</p>
 
@@ -71,7 +71,6 @@
     <ul>
       <li><code>app/media_download.py</code> — main download window, yt-dlp, and the direct-file queue</li>
       <li><code>app/ui/converter_app.py</code> — FFmpeg converter</li>
-      <li><code>app/ui/background_remover_app.py</code> — rembg / ONNX, including alpha matting</li>
       <li><code>app/ui/screenshot_app.py</code> — region screenshot</li>
       <li><code>app/ui/yscreenrecorder_app.py</code> — region recorder</li>
       <li><code>anika/</code> — the pet assistant, with the PNG sprites under <code>anika/resources</code></li>
@@ -85,7 +84,7 @@
       <li>Windows: <code>%LOCALAPPDATA%\Media Downloader</code></li>
       <li>Linux: <code>$XDG_DATA_HOME/Media Downloader</code> or <code>~/.local/share/Media Downloader</code></li>
     </ul>
-    <p>Inside that folder: <code>direct_download_history.json</code>, <code>ffmpeg/</code>, <code>yt-dlp/</code>, <code>rembg_models/</code>, and <code>anika/</code> (<code>config.json</code>, <code>todo.json</code>, <code>session.json</code>). Default downloads go to <code>Downloads\AnsNewTech Downloads</code>. Recordings use the <code>YScreenRecorder</code> folder name from the flags file.</p>
+    <p>Inside that folder: <code>direct_download_history.json</code>, <code>ffmpeg/</code>, <code>yt-dlp/</code>, and <code>anika/</code> (<code>config.json</code>, <code>todo.json</code>, <code>session.json</code>). Default downloads go to <code>Downloads\AnsNewTech Downloads</code>. Recordings use the <code>YScreenRecorder</code> folder name from the flags file.</p>
 
     <h2 id="tools">Tool by tool</h2>
     <table>
@@ -93,12 +92,11 @@
       <tr><td>Site download</td><td>yt-dlp through the Python package: info JSON, progress template, format, playlist limit, cancel by killing the process</td></tr>
       <tr><td>Direct files</td><td>Queue with pause and resume, sidecars <code>*.part</code> and <code>*.part.json</code>. History is kept in <code>direct_download_history.json</code></td></tr>
       <tr><td>Converter</td><td>FFmpeg presets Fast copy, Balanced, High</td></tr>
-      <tr><td>Background remover</td><td>rembg, with alpha matting. Default model <code>u2net</code>. Premium models ask for a confirm checkbox</td></tr>
       <tr><td>Screenshot</td><td>Dimmed overlay, drag a region, save PNG or copy to clipboard</td></tr>
       <tr><td>Recorder</td><td>FFmpeg region capture. Pause ends a segment. Finish concatenates segments</td></tr>
       <tr><td>Anika</td><td>Sprite window and the PNG set in <code>anika/resources</code>, JSON settings and tasks</td></tr>
     </table>
-    <p>Hotkeys, from <code>app_flags.json</code>: Ctrl+Shift+V converter, B background remover, Y screenshot, R recorder, A Anika, P pause recording, S finish recording.</p>
+    <p>Hotkeys, from <code>app_flags.json</code>: Ctrl+Shift+V converter, Y screenshot, R recorder, A Anika, P pause recording, S finish recording.</p>
 
     <h2 id="layout">Folder layout</h2>
     <pre>media-downloader/

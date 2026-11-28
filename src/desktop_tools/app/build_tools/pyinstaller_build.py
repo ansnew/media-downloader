@@ -74,8 +74,6 @@ PYINSTALLER_COLLECT_ALL_PACKAGES = [
     "yt_dlp",
     "customtkinter",
     "certifi",
-    "rembg",
-    "onnxruntime",
 ]
 
 PYINSTALLER_EXCLUDE_MODULES = [
@@ -165,6 +163,7 @@ def ensure_build_dependencies() -> None:
     ensure_python_package("PyInstaller", "pyinstaller")
     ensure_python_package("yt_dlp", "yt-dlp")
     ensure_python_package("PIL", "pillow")
+    ensure_python_package("pypdf", "pypdf")
     ensure_python_package("pyperclip", "pyperclip")
     ensure_python_package("pystray", "pystray")
     ensure_python_package("win32com", "pywin32")
@@ -172,18 +171,6 @@ def ensure_build_dependencies() -> None:
     ensure_python_package("requests", "requests")
     ensure_python_package("certifi", "certifi")
     ensure_python_package("customtkinter", "customtkinter")
-    ensure_python_package("numpy", "numpy")
-    ensure_python_package("numba", "numba")
-    ensure_python_package("llvmlite", "llvmlite")
-    ensure_python_package("rembg", "rembg")
-    ensure_python_package("onnxruntime", "onnxruntime")
-    ensure_python_package("scipy", "scipy")
-    ensure_python_package("skimage", "scikit-image")
-    ensure_python_package("pymatting", "pymatting")
-    ensure_python_package("pooch", "pooch")
-    ensure_python_package("tqdm", "tqdm")
-    ensure_python_package("jsonschema", "jsonschema")
-    ensure_python_package("jsonschema_specifications", "jsonschema-specifications")
     ensure_python_package("keyboard", "keyboard")
 
     if REQUIREMENTS_FILE.exists():

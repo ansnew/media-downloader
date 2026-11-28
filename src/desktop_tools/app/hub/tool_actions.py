@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from desktop_tools.tools.media_downloader.launchers import (
-    open_background_remover as launch_background_remover_tool,
     open_converter as launch_converter_tool,
     open_audio_converter as launch_audio_converter_tool,
     open_image_converter as launch_image_converter_tool,
+    open_data_recovery as launch_data_recovery_tool,
+    open_pdf_migrator as launch_pdf_migrator_tool,
+    open_screen_ocr as launch_screen_ocr_tool,
     open_screenshot_studio as launch_screenshot_tool,
     open_anika as launch_anika_tool,
     open_anika_settings as launch_anika_settings_tool,
@@ -63,15 +65,39 @@ def open_image_converter(*, root, log, messagebox_module, default_output_dir=Non
     )
 
 
-def open_background_remover(*, root, log, messagebox_module):
+def open_data_recovery(*, root, log, messagebox_module):
     open_tool_window(
-        launcher=launch_background_remover_tool,
+        launcher=launch_data_recovery_tool,
         root=root,
         log=log,
         messagebox_module=messagebox_module,
-        success_log_message="Opened Image Background Remover",
-        error_title="Background Remover Error",
-        error_message="Could not open the background remover",
+        success_log_message="Opened Data Recovery",
+        error_title="Data Recovery Error",
+        error_message="Could not open Data Recovery",
+    )
+
+
+def open_pdf_migrator(*, root, log, messagebox_module, default_output_dir=None):
+    open_tool_window(
+        launcher=lambda parent: launch_pdf_migrator_tool(parent=parent, default_output_dir=default_output_dir),
+        root=root,
+        log=log,
+        messagebox_module=messagebox_module,
+        success_log_message="Opened Migrate PDF",
+        error_title="Migrate PDF Error",
+        error_message="Could not open Migrate PDF",
+    )
+
+
+def open_screen_ocr(*, root, log, messagebox_module):
+    open_tool_window(
+        launcher=launch_screen_ocr_tool,
+        root=root,
+        log=log,
+        messagebox_module=messagebox_module,
+        success_log_message="Opened Screen OCR",
+        error_title="Screen OCR Error",
+        error_message="Could not open Screen OCR",
     )
 
 

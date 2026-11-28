@@ -150,6 +150,15 @@ class ScreenshotOverlay(tk.Toplevel):
         self.selection_border_item = None
         self.selection_label_item = None
         self.selection_handles = []
+        self._cached_base_box = None
+        self._cached_base_crop = None
+        self._font_cache = {}
+        self._redraw_job = None
+        self._selection_drag_job = None
+        self._resize_edge = None
+        self._resize_origin_box = None
+        self._move_box_origin = None
+        self._move_box_anchor = None
 
         self.withdraw()
         self.overrideredirect(True)
@@ -242,6 +251,7 @@ class ScreenshotOverlay(tk.Toplevel):
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.canvas.bind("<Motion>", self._on_hover_motion)
 
     def _create_help_overlay(self):
         self.help_items.append(
@@ -608,7 +618,7 @@ class ScreenshotOverlay(tk.Toplevel):
             new_idx = max(0, min(len(STROKE_WIDTHS) - 1, idx + step))
             action["width"] = STROKE_WIDTHS[new_idx]
             self.stroke_index = new_idx
-        self._refresh_selection_display()
+        self._redraw_selection_image()
 
     def decrease_stroke_width(self):
         selected = self._get_selected_action()
@@ -640,12 +650,20 @@ class ScreenshotOverlay(tk.Toplevel):
         return TEXT_SIZES[self.text_size_index]
 
     def _load_text_font(self, size):
-        for candidate in ("segoeui.ttf", "arial.ttf", "DejaVuSans.ttf"):
+        size = max(8, int(size))
+        cached = self._font_cache.get(size)
+        if cached is not None:
+            return cached
+        for candidate in ("segoeuib.ttf", "arialbd.ttf", "segoeui.ttf", "arial.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans.ttf"):
             try:
-                return ImageFont.truetype(candidate, size=size)
+                font = ImageFont.truetype(candidate, size=size)
+                self._font_cache[size] = font
+                return font
             except Exception:
                 continue
-        return ImageFont.load_default()
+        font = ImageFont.load_default()
+        self._font_cache[size] = font
+        return font
 
     def _sync_text_editor_style(self):
         if self.text_editor is None:
@@ -702,7 +720,7 @@ class ScreenshotOverlay(tk.Toplevel):
         )
         self.selected_action_index = len(self.actions) - 1
         self.redo_stack = []
-        self._refresh_selection_display()
+        self._redraw_selection_image()
         return True
 
     def _start_text_editor(self, point):
@@ -755,7 +773,18 @@ class ScreenshotOverlay(tk.Toplevel):
             self.canvas.delete(self._preview_item)
             self._preview_item = None
 
+    def _cancel_scheduled_redraws(self):
+        for attr in ("_redraw_job", "_selection_drag_job"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+
     def _clear_selection_items(self):
+        self._cancel_scheduled_redraws()
         self._destroy_text_editor()
         for item_name in ("selection_image_item", "selection_border_item", "selection_label_item", "_selected_outline_item"):
             item = getattr(self, item_name, None)
@@ -765,6 +794,173 @@ class ScreenshotOverlay(tk.Toplevel):
         while self.selection_handles:
             self.canvas.delete(self.selection_handles.pop())
         self.selection_photo = None
+        self._cached_base_box = None
+        self._cached_base_crop = None
+
+    def _redraw_selection_image(self):
+        """Fast in-place update of the selection image without rebuilding borders or toolbars."""
+        if self._redraw_job is not None:
+            try:
+                self.after_cancel(self._redraw_job)
+            except Exception:
+                pass
+            self._redraw_job = None
+
+        if self.selection_box is None:
+            self._clear_selection_items()
+            self._hide_toolbar()
+            return
+
+        if self.selection_image_item is None:
+            self._refresh_selection_display()
+            return
+
+        x0, y0, _x1, _y1 = self.selection_box
+        crop = self._render_selection_crop()
+        self.selection_photo = ImageTk.PhotoImage(crop)
+        self.canvas.coords(self.selection_image_item, x0, y0)
+        self.canvas.itemconfigure(self.selection_image_item, image=self.selection_photo)
+        self._draw_selected_action_outline()
+
+    def _schedule_selection_redraw(self, delay_ms=16):
+        """Coalesce rapid annotation redraws (e.g. during Move drag) to ~60 FPS."""
+        if self._redraw_job is not None:
+            return
+        self._redraw_job = self.after(delay_ms, self._redraw_selection_image)
+
+    def _selection_handle_points(self, box):
+        x0, y0, x1, y1 = box
+        mx = (x0 + x1) / 2
+        my = (y0 + y1) / 2
+        return (
+            (x0, y0), (mx, y0), (x1, y0),
+            (x1, my), (x1, y1), (mx, y1),
+            (x0, y1), (x0, my),
+        )
+
+    def _hit_test_selection_resize(self, point):
+        """Return resize handle/edge key ('nw','n','ne','e','se','s','sw','w') or None."""
+        if self.selection_box is None:
+            return None
+        px, py = point
+        x0, y0, x1, y1 = self.selection_box
+        tol = 9
+
+        # Check corners first (higher priority than edges)
+        for key, (cx, cy) in (
+            ("nw", (x0, y0)),
+            ("ne", (x1, y0)),
+            ("se", (x1, y1)),
+            ("sw", (x0, y1)),
+        ):
+            if abs(px - cx) <= tol and abs(py - cy) <= tol:
+                return key
+
+        # Check edges
+        if (x0 + tol) < px < (x1 - tol):
+            if abs(py - y0) <= tol:
+                return "n"
+            if abs(py - y1) <= tol:
+                return "s"
+        if (y0 + tol) < py < (y1 - tol):
+            if abs(px - x0) <= tol:
+                return "w"
+            if abs(px - x1) <= tol:
+                return "e"
+        return None
+
+    def _on_hover_motion(self, event):
+        if self.mode not in ("ready", "select") or self.selection_box is None:
+            return
+        point = self._canvas_point(event)
+        edge = self._hit_test_selection_resize(point)
+        if edge is not None:
+            cursor_map = {
+                "nw": "size_nw_se",
+                "se": "size_nw_se",
+                "ne": "size_ne_sw",
+                "sw": "size_ne_sw",
+                "n": "size_ns",
+                "s": "size_ns",
+                "e": "size_we",
+                "w": "size_we",
+            }
+            cursor = cursor_map.get(edge, "crosshair")
+        elif self.active_tool == "move" and self._point_in_selection(point):
+            cursor = "fleur"
+        elif self.active_tool == "eraser" and self._point_in_selection(point):
+            cursor = "dotbox"
+        else:
+            cursor = "crosshair"
+        try:
+            if self.canvas.cget("cursor") != cursor:
+                self.canvas.configure(cursor=cursor)
+        except Exception:
+            pass
+
+    def _update_selection_chrome(self):
+        """Update selection border, dimension label, and 8 resize handles in-place (0 ms)."""
+        if self.selection_box is None:
+            return
+        x0, y0, x1, y1 = self.selection_box
+        if self.selection_border_item is None:
+            self.selection_border_item = self.canvas.create_rectangle(
+                x0,
+                y0,
+                x1,
+                y1,
+                outline=SELECTION_OUTLINE,
+                width=2,
+                dash=(8, 4),
+            )
+        else:
+            self.canvas.coords(self.selection_border_item, x0, y0, x1, y1)
+
+        label_text = f"{x1 - x0} x {y1 - y0}"
+        label_x = x0 + 10
+        label_y = max(14, y0 - 10)
+        if self.selection_label_item is None:
+            self.selection_label_item = self.canvas.create_text(
+                label_x,
+                label_y,
+                anchor="sw",
+                fill=HUD_TEXT,
+                font=("Segoe UI", 10, "bold"),
+                text=label_text,
+            )
+        else:
+            self.canvas.coords(self.selection_label_item, label_x, label_y)
+            self.canvas.itemconfigure(self.selection_label_item, text=label_text)
+
+        handles = self._selection_handle_points(self.selection_box)
+        if len(self.selection_handles) == 8:
+            for handle, (cx, cy) in zip(self.selection_handles, handles):
+                self.canvas.coords(handle, cx - 4, cy - 4, cx + 4, cy + 4)
+        else:
+            while self.selection_handles:
+                self.canvas.delete(self.selection_handles.pop())
+            self._draw_selection_handles()
+
+        # Keep chrome stacked above the selection image
+        if self.selection_image_item is not None:
+            self.canvas.tag_raise(self.selection_border_item, self.selection_image_item)
+            self.canvas.tag_raise(self.selection_label_item, self.selection_border_item)
+            for handle in self.selection_handles:
+                self.canvas.tag_raise(handle, self.selection_border_item)
+
+    def _flush_selection_drag_crop(self):
+        self._selection_drag_job = None
+        if self.selection_box is None:
+            return
+        x0, y0, x1, y1 = self.selection_box
+        crop = self._render_selection_crop() if self.actions else self.base_image.crop((x0, y0, x1, y1))
+        self.selection_photo = ImageTk.PhotoImage(crop)
+        if self.selection_image_item is None:
+            self.selection_image_item = self.canvas.create_image(x0, y0, anchor="nw", image=self.selection_photo)
+        else:
+            self.canvas.coords(self.selection_image_item, x0, y0)
+            self.canvas.itemconfigure(self.selection_image_item, image=self.selection_photo)
+        self._update_selection_chrome()
 
     def _refresh_selection_display(self):
         self._clear_selection_items()
@@ -779,121 +975,236 @@ class ScreenshotOverlay(tk.Toplevel):
         self.selection_photo = ImageTk.PhotoImage(crop)
 
         self.selection_image_item = self.canvas.create_image(x0, y0, anchor="nw", image=self.selection_photo)
-        self.selection_border_item = self.canvas.create_rectangle(
-            x0,
-            y0,
-            x1,
-            y1,
-            outline=SELECTION_OUTLINE,
-            width=2,
-            dash=(8, 4),
-        )
-        self.selection_label_item = self.canvas.create_text(
-            x0 + 10,
-            max(14, y0 - 10),
-            anchor="sw",
-            fill=HUD_TEXT,
-            font=("Segoe UI", 10, "bold"),
-            text=f"{x1 - x0} x {y1 - y0}",
-        )
-        self._draw_selection_handles()
+        self._update_selection_chrome()
         self._draw_selected_action_outline()
         self._show_toolbar()
 
     def _draw_selection_handles(self):
         if self.selection_box is None:
             return
-        x0, y0, x1, y1 = self.selection_box
-        for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+        for cx, cy in self._selection_handle_points(self.selection_box):
             handle = self.canvas.create_rectangle(
-                cx - 3,
-                cy - 3,
-                cx + 3,
-                cy + 3,
+                cx - 4,
+                cy - 4,
+                cx + 4,
+                cy + 4,
                 fill="white",
                 outline=SELECTION_OUTLINE,
                 width=1,
             )
             self.selection_handles.append(handle)
 
+    @staticmethod
+    def _hex_to_rgba(hex_color, alpha=255):
+        base = str(hex_color or "#FF4D6D").lstrip("#")
+        if len(base) != 6:
+            return (255, 77, 109, alpha)
+        try:
+            return (int(base[0:2], 16), int(base[2:4], 16), int(base[4:6], 16), alpha)
+        except Exception:
+            return (255, 77, 109, alpha)
+
+    @staticmethod
+    def _smooth_stroke_points(points, subdivisions=4):
+        """Quadratic Bezier midpoint smoothing for silky-smooth freehand strokes."""
+        if len(points) < 3:
+            return list(points)
+        smoothed = [points[0]]
+        for i in range(1, len(points) - 1):
+            p0 = points[i - 1]
+            p1 = points[i]
+            p2 = points[i + 1]
+            m0 = ((p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5)
+            m1 = ((p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5)
+            if i == 1:
+                smoothed.append(m0)
+            for step in range(1, subdivisions + 1):
+                t = step / subdivisions
+                u = 1.0 - t
+                x = u * u * m0[0] + 2.0 * u * t * p1[0] + t * t * m1[0]
+                y = u * u * m0[1] + 2.0 * u * t * p1[1] + t * t * m1[1]
+                smoothed.append((x, y))
+        smoothed.append(points[-1])
+        return smoothed
+
+    @staticmethod
+    def _draw_round_cap(draw, point, radius, fill):
+        x, y = point
+        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=fill)
+
+    def _render_action_stamp(self, action):
+        """Render an action to a tight, 3x supersampled anti-aliased RGBA stamp (cached)."""
+        tool = action.get("tool")
+        color = action.get("color", "#FF4D6D")
+        width = max(1, int(action.get("width", 5)))
+
+        if tool == "text":
+            pos = action.get("position")
+            text_val = str(action.get("text") or "")
+            if not pos or not text_val:
+                return None
+            font_size = max(8, int(action.get("font_size") or self._current_text_size()))
+            cache_key = ("text", text_val, color, font_size)
+            bx0 = int(math.floor(pos[0])) - 4
+            by0 = int(math.floor(pos[1])) - 4
+            if action.get("_stamp_key") == cache_key and action.get("_stamp_img") is not None:
+                return (bx0, by0, action["_stamp_img"])
+
+            font = self._load_text_font(font_size)
+            probe = ImageDraw.Draw(Image.new("RGBA", (1, 1), (0, 0, 0, 0)))
+            tb = probe.multiline_textbbox((0, 0), text_val, font=font, spacing=4)
+            tw = max(4, int(math.ceil(tb[2] - tb[0])) + 12)
+            th = max(4, int(math.ceil(tb[3] - tb[1])) + 12)
+            stamp = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+            sdraw = ImageDraw.Draw(stamp)
+            rgba = self._hex_to_rgba(color, 255)
+            # Subtle soft contrast halo for readability on any background
+            sdraw.multiline_text((5 - tb[0], 5 - tb[1]), text_val, fill=(0, 0, 0, 90), font=font, spacing=4)
+            sdraw.multiline_text((4 - tb[0], 4 - tb[1]), text_val, fill=rgba, font=font, spacing=4)
+            action["_stamp_key"] = cache_key
+            action["_stamp_img"] = stamp
+            return (bx0, by0, stamp)
+
+        if tool in {"pen", "highlighter"}:
+            pts = action.get("points") or []
+            if not pts:
+                return None
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            eff_w = max(width + 6, width) if tool == "highlighter" else width
+            pad = max(12, eff_w + 8)
+            bx0 = int(math.floor(min(xs))) - pad
+            by0 = int(math.floor(min(ys))) - pad
+            bx1 = int(math.ceil(max(xs))) + pad
+            by1 = int(math.ceil(max(ys))) + pad
+            rel_pts = tuple((round(p[0] - bx0, 1), round(p[1] - by0, 1)) for p in pts)
+            cache_key = (tool, rel_pts, color, eff_w)
+            if action.get("_stamp_key") == cache_key and action.get("_stamp_img") is not None:
+                return (bx0, by0, action["_stamp_img"])
+
+            w = max(2, bx1 - bx0)
+            h = max(2, by1 - by0)
+            ss = 3 if max(w, h) <= 1300 else 2
+            hi = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
+            hdraw = ImageDraw.Draw(hi)
+            alpha = 96 if tool == "highlighter" else 255
+            rgba = self._hex_to_rgba(color, alpha)
+            sw = max(2, int(round(eff_w * ss)))
+            rad = sw * 0.5
+
+            if len(rel_pts) == 1:
+                self._draw_round_cap(hdraw, (rel_pts[0][0] * ss, rel_pts[0][1] * ss), rad, rgba)
+            else:
+                smooth_pts = self._smooth_stroke_points(rel_pts, subdivisions=4)
+                scaled = [(p[0] * ss, p[1] * ss) for p in smooth_pts]
+                hdraw.line(scaled, fill=rgba, width=sw, joint="curve")
+                self._draw_round_cap(hdraw, scaled[0], rad, rgba)
+                self._draw_round_cap(hdraw, scaled[-1], rad, rgba)
+
+            stamp = hi.resize((w, h), Image.Resampling.LANCZOS)
+            action["_stamp_key"] = cache_key
+            action["_stamp_img"] = stamp
+            return (bx0, by0, stamp)
+
+        start = action.get("start")
+        end = action.get("end")
+        if not start or not end:
+            return None
+
+        pad = max(20, width * 4 + 12) if tool == "arrow" else max(14, width * 2 + 10)
+        bx0 = int(math.floor(min(start[0], end[0]))) - pad
+        by0 = int(math.floor(min(start[1], end[1]))) - pad
+        bx1 = int(math.ceil(max(start[0], end[0]))) + pad
+        by1 = int(math.ceil(max(start[1], end[1]))) + pad
+        rs = (round(start[0] - bx0, 1), round(start[1] - by0, 1))
+        re = (round(end[0] - bx0, 1), round(end[1] - by0, 1))
+        cache_key = (tool, rs, re, color, width)
+        if action.get("_stamp_key") == cache_key and action.get("_stamp_img") is not None:
+            return (bx0, by0, action["_stamp_img"])
+
+        w = max(2, bx1 - bx0)
+        h = max(2, by1 - by0)
+        ss = 3 if max(w, h) <= 1300 else 2
+        hi = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
+        hdraw = ImageDraw.Draw(hi)
+        rgba = self._hex_to_rgba(color, 255)
+        sw = max(2, int(round(width * ss)))
+        s0 = (rs[0] * ss, rs[1] * ss)
+        s1 = (re[0] * ss, re[1] * ss)
+
+        if tool == "line":
+            hdraw.line((s0[0], s0[1], s1[0], s1[1]), fill=rgba, width=sw)
+            self._draw_round_cap(hdraw, s0, sw * 0.5, rgba)
+            self._draw_round_cap(hdraw, s1, sw * 0.5, rgba)
+        elif tool == "arrow":
+            self._draw_arrow(hdraw, s0, s1, rgba, sw)
+        else:
+            box = self._normalize_box(s0, s1, minimum_size=2)
+            if box is not None:
+                if tool == "circle":
+                    hdraw.ellipse(box, outline=rgba, width=sw)
+                elif tool == "border":
+                    hdraw.rounded_rectangle(box, outline=rgba, width=sw, radius=max(10, width * 2) * ss)
+                elif tool == "triangle":
+                    pts = self._triangle_points(s0, s1)
+                    hdraw.line(pts + [pts[0]], fill=rgba, width=sw, joint="curve")
+                    for pt in pts:
+                        self._draw_round_cap(hdraw, pt, sw * 0.5, rgba)
+
+        stamp = hi.resize((w, h), Image.Resampling.LANCZOS)
+        action["_stamp_key"] = cache_key
+        action["_stamp_img"] = stamp
+        return (bx0, by0, stamp)
+
     def _render_selection_crop(self):
         if self.selection_box is None:
             return self.dimmed_image
 
         x0, y0, x1, y1 = self.selection_box
-        crop = self.base_image.crop((x0, y0, x1, y1)).copy()
-        draw = ImageDraw.Draw(crop)
+        if self._cached_base_box != self.selection_box or self._cached_base_crop is None:
+            self._cached_base_box = self.selection_box
+            self._cached_base_crop = self.base_image.crop((x0, y0, x1, y1)).convert("RGBA")
+
+        crop = self._cached_base_crop.copy()
+        cw, ch = crop.size
         for action in self.actions:
-            self._draw_action(draw, action, offset=(x0, y0), image=crop)
+            rendered = self._render_action_stamp(action)
+            if rendered is None:
+                continue
+            bx0, by0, stamp = rendered
+            dx = bx0 - x0
+            dy = by0 - y0
+            sw, sh = stamp.size
+            # Clip stamp cleanly against selection bounds
+            src_x0 = max(0, -dx)
+            src_y0 = max(0, -dy)
+            src_x1 = min(sw, cw - dx)
+            src_y1 = min(sh, ch - dy)
+            if src_x1 <= src_x0 or src_y1 <= src_y0:
+                continue
+            dest_x = max(0, dx)
+            dest_y = max(0, dy)
+            crop.alpha_composite(stamp, dest=(dest_x, dest_y), source=(src_x0, src_y0, src_x1, src_y1))
         return crop
-
-    def _draw_action(self, draw, action, offset=(0, 0), image=None):
-        ox, oy = offset
-        tool = action["tool"]
-        color = action["color"]
-        width = action.get("width", 0)
-
-        if tool in {"pen", "highlighter"}:
-            points = [(px - ox, py - oy) for px, py in action["points"]]
-            if tool == "highlighter" and image is not None:
-                overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
-                overlay_draw = ImageDraw.Draw(overlay)
-                fill_color = self._highlighter_rgba(color)
-                if len(points) == 1:
-                    x, y = points[0]
-                    radius = max(2, width)
-                    overlay_draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=fill_color, outline=fill_color)
-                else:
-                    overlay_draw.line(points, fill=fill_color, width=max(width + 6, width))
-                image.alpha_composite(overlay)
-                return
-            if len(points) == 1:
-                x, y = points[0]
-                radius = max(1, width // 2)
-                draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color, outline=color)
-            else:
-                draw.line(points, fill=color, width=width)
-            return
-
-        if tool == "text":
-            position = (action["position"][0] - ox, action["position"][1] - oy)
-            font = self._load_text_font(action.get("font_size", self._current_text_size()))
-            draw.multiline_text(position, action["text"], fill=color, font=font, spacing=4)
-            return
-
-        start = (action["start"][0] - ox, action["start"][1] - oy)
-        end = (action["end"][0] - ox, action["end"][1] - oy)
-
-        if tool == "line":
-            draw.line((start[0], start[1], end[0], end[1]), fill=color, width=width)
-            return
-
-        if tool == "arrow":
-            self._draw_arrow(draw, start, end, color, width)
-            return
-
-        box = self._normalize_box(start, end, minimum_size=2)
-        if box is None:
-            return
-
-        if tool == "circle":
-            draw.ellipse(box, outline=color, width=width)
-        elif tool == "border":
-            draw.rounded_rectangle(box, outline=color, width=width, radius=max(10, width * 2))
-        elif tool == "triangle":
-            points = self._triangle_points(start, end)
-            draw.line(points + [points[0]], fill=color, width=width)
 
     def _draw_arrow(self, draw, start, end, color, width):
         x1, y1 = start
         x2, y2 = end
-        if abs(x2 - x1) < 2 and abs(y2 - y1) < 2:
+        dx = x2 - x1
+        dy = y2 - y1
+        length = math.hypot(dx, dy)
+        if length < 2:
             return
 
-        draw.line((x1, y1, x2, y2), fill=color, width=width)
-        angle = math.atan2(y2 - y1, x2 - x1)
-        head_length = max(14, width * 3)
-        head_width = max(8, width * 1.8)
+        angle = math.atan2(dy, dx)
+        head_length = min(length * 0.65, max(14 * (width / max(1, width)), width * 3.4))
+        head_width = max(width * 1.9, head_length * 0.58)
+        # Stop shaft inside the arrowhead so thick shafts never poke past the sharp tip
+        shaft_end_x = x2 - (head_length * 0.72) * math.cos(angle)
+        shaft_end_y = y2 - (head_length * 0.72) * math.sin(angle)
+        draw.line((x1, y1, shaft_end_x, shaft_end_y), fill=color, width=width)
+        self._draw_round_cap(draw, (x1, y1), width * 0.5, color)
+
         left = (
             x2 - head_length * math.cos(angle) + head_width * math.sin(angle),
             y2 - head_length * math.sin(angle) - head_width * math.cos(angle),
@@ -924,11 +1235,18 @@ class ScreenshotOverlay(tk.Toplevel):
         if self.selection_anchor is None:
             return
         self.selection_box = self._normalize_box(self.selection_anchor, point, minimum_size=2)
-        self._refresh_selection_display()
+        if self.selection_box is None:
+            return
+        # Update border, handles, and dimension label instantaneously (0 ms)
+        # and throttle the bright-crop preview update to ~40 FPS without touching toolbars.
+        self._update_selection_chrome()
+        if self._selection_drag_job is None:
+            self._selection_drag_job = self.after(24, self._flush_selection_drag_crop)
 
     def _finish_selection(self, point):
         if self.selection_anchor is None:
             return
+        self._cancel_scheduled_redraws()
         self.selection_box = self._normalize_box(self.selection_anchor, point)
         self.selection_anchor = None
         self.mode = "ready"
@@ -949,17 +1267,18 @@ class ScreenshotOverlay(tk.Toplevel):
         width = STROKE_WIDTHS[self.stroke_index]
 
         if self.active_tool in {"pen", "highlighter"}:
+            preview_width = max(width + 6, width) if self.active_tool == "highlighter" else width
             self._preview_item = self.canvas.create_line(
                 self.drag_origin[0],
                 self.drag_origin[1],
                 self.drag_origin[0],
                 self.drag_origin[1],
                 fill=color,
-                width=width,
+                width=preview_width,
                 capstyle=tk.ROUND,
                 joinstyle=tk.ROUND,
                 smooth=True,
-                splinesteps=20,
+                splinesteps=6,
             )
             if self.active_tool == "highlighter":
                 self.canvas.itemconfigure(self._preview_item, stipple="gray25")
@@ -1020,6 +1339,13 @@ class ScreenshotOverlay(tk.Toplevel):
 
         point = self._clamp_to_selection(point)
         if self.active_tool in {"pen", "highlighter"}:
+            # Skip sub-pixel micro-jitter so freehand strokes stay smooth and fast
+            if self.drag_points:
+                lx, ly = self.drag_points[-1]
+                dx = point[0] - lx
+                dy = point[1] - ly
+                if (dx * dx + dy * dy) < 6.25:
+                    return
             self.drag_points.append(point)
             coords = []
             for px, py in self.drag_points:
@@ -1104,7 +1430,7 @@ class ScreenshotOverlay(tk.Toplevel):
         removed = self.actions.pop(idx)
         self.redo_stack.append(removed)
         self.selected_action_index = len(self.actions) - 1 if self.actions else None
-        self._refresh_selection_display()
+        self._redraw_selection_image()
 
     def _draw_selected_action_outline(self):
         if self._selected_outline_item is not None:
@@ -1165,7 +1491,7 @@ class ScreenshotOverlay(tk.Toplevel):
         self.actions.append(action)
         self.selected_action_index = len(self.actions) - 1
         self.redo_stack = []
-        self._refresh_selection_display()
+        self._redraw_selection_image()
 
     def _highlighter_rgba(self, hex_color):
         base = hex_color.lstrip("#")
@@ -1188,13 +1514,24 @@ class ScreenshotOverlay(tk.Toplevel):
             self.selected_action_index = None
         elif self.selected_action_index is not None and self.selected_action_index > hit:
             self.selected_action_index -= 1
-        self._refresh_selection_display()
+        self._redraw_selection_image()
         return True
 
     def _on_press(self, event):
         point = self._canvas_point(event)
         if self.text_editor is not None:
             self._commit_text_editor()
+
+        # Dragging any of the 8 resize handles or selection edges resizes the area (any tool)
+        if self.selection_box is not None:
+            edge = self._hit_test_selection_resize(point)
+            if edge is not None:
+                self.mode = "resize_selection"
+                self._resize_edge = edge
+                self._resize_origin_box = self.selection_box
+                self._hide_toolbar()
+                return
+
         if self.selection_box is None or not self._point_in_selection(point):
             self._start_selection(point)
             return
@@ -1208,10 +1545,15 @@ class ScreenshotOverlay(tk.Toplevel):
             if hit is not None:
                 self.mode = "move_action"
                 self._move_last_point = point
+                self._draw_selected_action_outline()
             else:
-                self.mode = "ready"
+                # Drag empty space inside selection with Move tool -> move the entire selected area
+                self.mode = "move_selection"
+                self._move_box_origin = self.selection_box
+                self._move_box_anchor = point
                 self._move_last_point = None
-            self._refresh_selection_display()
+                self._draw_selected_action_outline()
+                self._hide_toolbar()
             return
         self._start_annotation(point)
 
@@ -1219,6 +1561,36 @@ class ScreenshotOverlay(tk.Toplevel):
         point = self._canvas_point(event)
         if self.mode == "select":
             self._update_selection(point)
+        elif self.mode == "resize_selection" and self._resize_origin_box is not None and self._resize_edge:
+            x0, y0, x1, y1 = self._resize_origin_box
+            px = max(0, min(self.screen_width, int(point[0])))
+            py = max(0, min(self.screen_height, int(point[1])))
+            min_sz = 16
+            edge = self._resize_edge
+            if "w" in edge:
+                x0 = min(px, x1 - min_sz)
+            if "e" in edge:
+                x1 = max(px, x0 + min_sz)
+            if "n" in edge:
+                y0 = min(py, y1 - min_sz)
+            if "s" in edge:
+                y1 = max(py, y0 + min_sz)
+            self.selection_box = (x0, y0, x1, y1)
+            self._update_selection_chrome()
+            if self._selection_drag_job is None:
+                self._selection_drag_job = self.after(20, self._flush_selection_drag_crop)
+        elif self.mode == "move_selection" and self._move_box_origin is not None and self._move_box_anchor is not None:
+            ox0, oy0, ox1, oy1 = self._move_box_origin
+            w = ox1 - ox0
+            h = oy1 - oy0
+            dx = int(point[0] - self._move_box_anchor[0])
+            dy = int(point[1] - self._move_box_anchor[1])
+            nx0 = max(0, min(self.screen_width - w, ox0 + dx))
+            ny0 = max(0, min(self.screen_height - h, oy0 + dy))
+            self.selection_box = (nx0, ny0, nx0 + w, ny0 + h)
+            self._update_selection_chrome()
+            if self._selection_drag_job is None:
+                self._selection_drag_job = self.after(20, self._flush_selection_drag_crop)
         elif self.mode == "annotate":
             self._update_annotation(point)
         elif self.mode == "erase":
@@ -1232,12 +1604,21 @@ class ScreenshotOverlay(tk.Toplevel):
                 if dx or dy:
                     self._translate_action(action, dx, dy)
                     self._move_last_point = clamped
-                    self._refresh_selection_display()
+                    self._draw_selected_action_outline()
+                    self._schedule_selection_redraw(delay_ms=16)
 
     def _on_release(self, event):
         point = self._canvas_point(event)
         if self.mode == "select":
             self._finish_selection(point)
+        elif self.mode in ("resize_selection", "move_selection"):
+            self._cancel_scheduled_redraws()
+            self.mode = "ready"
+            self._resize_edge = None
+            self._resize_origin_box = None
+            self._move_box_origin = None
+            self._move_box_anchor = None
+            self._refresh_selection_display()
         elif self.mode == "annotate":
             self._finish_annotation(point)
         elif self.mode == "erase":
@@ -1245,7 +1626,7 @@ class ScreenshotOverlay(tk.Toplevel):
         elif self.mode == "move_action":
             self.mode = "ready"
             self._move_last_point = None
-            self._refresh_selection_display()
+            self._redraw_selection_image()
 
     def reset_selection(self):
         self.mode = "select"
@@ -1263,14 +1644,14 @@ class ScreenshotOverlay(tk.Toplevel):
         if not self.actions:
             return
         self.redo_stack.append(self.actions.pop())
-        self._refresh_selection_display()
+        self._redraw_selection_image()
 
     def redo(self):
         self._commit_text_editor()
         if not self.redo_stack:
             return
         self.actions.append(self.redo_stack.pop())
-        self._refresh_selection_display()
+        self._redraw_selection_image()
 
     def save_selection(self):
         self._commit_text_editor()
@@ -1370,6 +1751,7 @@ class ScreenshotOverlay(tk.Toplevel):
         global screenshot_window
 
         try:
+            self._cancel_scheduled_redraws()
             self._restore_capture_privacy()
             self.destroy()
         finally:

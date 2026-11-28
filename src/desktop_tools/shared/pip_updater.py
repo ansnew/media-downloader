@@ -1,4 +1,4 @@
-"""Runtime updater for the managed pip libraries (yt-dlp, Pillow, rembg).
+"""Runtime updater for the managed pip libraries (yt-dlp, Pillow).
 
 Each managed package is upgraded to the newest PyPI release, verified in a
 fresh interpreter, and automatically rolled back to the previous version
@@ -50,11 +50,6 @@ MANAGED_PACKAGES = (
             "Image.new('RGB', (2, 2)).tobytes(); "
             "print(Image.__version__)"
         ),
-    },
-    {
-        "pip": "rembg",
-        "import": "rembg",
-        "verify_snippet": "import rembg; print(rembg.__version__)",
     },
 )
 

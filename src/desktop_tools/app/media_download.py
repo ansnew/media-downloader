@@ -39,6 +39,12 @@ except Exception:
     from app_windowing import ensure_src_on_path
 SRC_DIR = ensure_src_on_path(__file__)
 
+if __name__ == "__main__" and "--tool=data-recovery" in sys.argv:
+    from desktop_tools.app.ui.data_recovery_app import run_standalone_data_recovery
+
+    run_standalone_data_recovery()
+    sys.exit(0)
+
 IS_WINDOWS = sys.platform.startswith("win")
 
 try:
@@ -46,15 +52,17 @@ try:
     from desktop_tools.app.hub import tool_actions as hub_tool_actions
     from desktop_tools.app.platform.hotkeys import (
         AUDIO_CONVERTER_HOTKEY_ID,
-        BG_REMOVER_HOTKEY_ID,
-        BG_REMOVER_HOTKEY_MODIFIERS,
-        BG_REMOVER_HOTKEY_VK,
-        BG_REMOVER_HOTKEY_LABEL,
         CONVERTER_HOTKEY_ID,
         CONVERTER_HOTKEY_MODIFIERS,
         CONVERTER_HOTKEY_VK,
         CONVERTER_HOTKEY_LABEL,
+        DATA_RECOVERY_HOTKEY_ID,
+        DATA_RECOVERY_HOTKEY_LABEL,
         IMAGE_CONVERTER_HOTKEY_ID,
+        PDF_MIGRATOR_HOTKEY_ID,
+        PDF_MIGRATOR_HOTKEY_LABEL,
+        SCREEN_OCR_HOTKEY_ID,
+        SCREEN_OCR_HOTKEY_LABEL,
         SCREENRECORDER_HOTKEY_ID,
         SCREENRECORDER_HOTKEY_MODIFIERS,
         SCREENRECORDER_HOTKEY_VK,
@@ -119,10 +127,12 @@ except Exception:
     CONVERTER_HOTKEY_MODIFIERS = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
     CONVERTER_HOTKEY_VK = ord("V")
     CONVERTER_HOTKEY_LABEL = "Ctrl+Shift+V"
-    BG_REMOVER_HOTKEY_ID = 0x5942
-    BG_REMOVER_HOTKEY_MODIFIERS = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
-    BG_REMOVER_HOTKEY_VK = ord("B")
-    BG_REMOVER_HOTKEY_LABEL = "Ctrl+Shift+B"
+    DATA_RECOVERY_HOTKEY_ID = 0x5946
+    DATA_RECOVERY_HOTKEY_LABEL = "Ctrl+Shift+D"
+    PDF_MIGRATOR_HOTKEY_ID = 0x5947
+    PDF_MIGRATOR_HOTKEY_LABEL = "Ctrl+Shift+G"
+    SCREEN_OCR_HOTKEY_ID = 0x5948
+    SCREEN_OCR_HOTKEY_LABEL = "Ctrl+Shift+O"
     SCREENSHOT_HOTKEY_ID = 0x594D
     SCREENSHOT_HOTKEY_MODIFIERS = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
     SCREENSHOT_HOTKEY_VK = ord("Y")
@@ -260,7 +270,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "4.1.0"
+    APP_VERSION_MAIN = "4.1.5"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150
@@ -314,7 +324,15 @@ except Exception:
             raise RuntimeError("Desktop tool launchers are unavailable.")
 
         @staticmethod
-        def open_background_remover(*, root, log, messagebox_module):
+        def open_data_recovery(*, root, log, messagebox_module):
+            raise RuntimeError("Desktop tool launchers are unavailable.")
+
+        @staticmethod
+        def open_pdf_migrator(*, root, log, messagebox_module, default_output_dir=None):
+            raise RuntimeError("Desktop tool launchers are unavailable.")
+
+        @staticmethod
+        def open_screen_ocr(*, root, log, messagebox_module):
             raise RuntimeError("Desktop tool launchers are unavailable.")
 
         @staticmethod
@@ -1293,7 +1311,10 @@ def refresh_update_system_ui(info=None, status=None, apply_enabled=None):
         if status:
             widgets["status"].set(status)
         if apply_enabled is not None:
-            widgets["apply_btn"].configure(state="normal" if apply_enabled else "disabled")
+            widgets["apply_btn"].configure(
+                state="normal" if apply_enabled else "disabled",
+                bg=THEME["primary"] if apply_enabled else "#90A4AE",
+            )
 
     if "_run_on_ui" in globals():
         _run_on_ui(apply)
@@ -1400,6 +1421,7 @@ def open_update_system(start_check=True, auto_apply=False):
             font=("Segoe UI", 9, "bold" if primary else "normal"),
             bg=THEME["primary"] if primary else "#ffffff",
             fg="#ffffff" if primary else THEME["fg"],
+            disabledforeground="#ffffff" if primary else "#9E9E9E",
             activebackground=THEME["secondary"] if primary else THEME["border"],
             activeforeground="#ffffff" if primary else THEME["fg"],
             relief="flat",
@@ -1413,7 +1435,7 @@ def open_update_system(start_check=True, auto_apply=False):
 
     apply_btn = _small_btn(button_row, "Install Update", lambda: apply_available_update(user_initiated=True), primary=True)
     apply_btn.pack(side="left")
-    apply_btn.configure(state="disabled")
+    apply_btn.configure(state="disabled", bg="#90A4AE")
     _small_btn(button_row, "Check Again", lambda: start_app_update_check(user_initiated=True)).pack(side="left", padx=(8, 0))
     _small_btn(button_row, "Open Release", lambda: webbrowser.open(
         (_update_system_state.get("release_info") or {}).get("release_url")
@@ -1921,19 +1943,44 @@ def open_image_converter():
         default_output_dir=str(downloads_path),
     )
 
-def open_background_remover():
-    """Open the background remover from the downloader menu bar."""
-    hub_tool_actions.open_background_remover(root=root, log=log, messagebox_module=messagebox)
-
 def trigger_converter(event=None):
     """Open the converter from the GUI or keyboard shortcut."""
     open_converter()
     if event is not None:
         return "break"
 
-def trigger_background_remover(event=None):
-    """Open the background remover from the GUI or keyboard shortcut."""
-    open_background_remover()
+def open_data_recovery():
+    """Open Data Recovery (prompts Windows UAC for Administrator only for this tool)."""
+    hub_tool_actions.open_data_recovery(root=root, log=log, messagebox_module=messagebox)
+
+def trigger_data_recovery(event=None):
+    """Open Data Recovery from the GUI or keyboard shortcut."""
+    open_data_recovery()
+    if event is not None:
+        return "break"
+
+def open_pdf_migrator():
+    """Open Migrate PDF from the downloader menu bar."""
+    hub_tool_actions.open_pdf_migrator(
+        root=root,
+        log=log,
+        messagebox_module=messagebox,
+        default_output_dir=str(downloads_path),
+    )
+
+def trigger_pdf_migrator(event=None):
+    """Open Migrate PDF from the GUI or keyboard shortcut."""
+    open_pdf_migrator()
+    if event is not None:
+        return "break"
+
+def open_screen_ocr():
+    """Open Screen OCR overlay (YScreenshot-style) from the downloader menu bar."""
+    hub_tool_actions.open_screen_ocr(root=root, log=log, messagebox_module=messagebox)
+
+def trigger_screen_ocr(event=None):
+    """Open Screen OCR from the GUI or keyboard shortcut."""
+    open_screen_ocr()
     if event is not None:
         return "break"
 
@@ -4246,14 +4293,14 @@ def force_install_or_update_ffmpeg():
         )
 
 
-# ─── Library auto-update (yt-dlp / Pillow / rembg) ────────────────────
+# ─── Library auto-update (yt-dlp / Pillow) ────────────────────────────
 
 def run_pip_library_sync(force_update=False, user_initiated=False):
     """Background worker: update managed libraries, rolling back bad updates."""
     job_id = "pip-update"
     try:
         if user_initiated:
-            begin_dep_job(job_id, "Library update", "Updating yt-dlp, Pillow and rembg...", indeterminate=True)
+            begin_dep_job(job_id, "Library update", "Updating yt-dlp and Pillow...", indeterminate=True)
         else:
             set_status_threadsafe("Checking library updates in background...")
 
@@ -4286,7 +4333,7 @@ def run_pip_library_sync(force_update=False, user_initiated=False):
             if user_initiated:
                 show_info_threadsafe(
                     "Libraries",
-                    "yt-dlp, Pillow and rembg are already on the latest versions.",
+                    "yt-dlp and Pillow are already on the latest versions.",
                 )
     except Exception as exc:
         log(f"[Lib Update] Unexpected error: {exc}")
@@ -4343,7 +4390,7 @@ def update_libraries_now():
     if started:
         messagebox.showinfo(
             "Libraries",
-            "yt-dlp, Pillow and rembg update started in the background.\n\n"
+            "yt-dlp and Pillow update started in the background.\n\n"
             "If an update breaks a library, the previous working version\n"
             "is restored automatically.",
         )
@@ -4435,6 +4482,7 @@ def open_ffmpeg_settings(parent=None):
             font=("Segoe UI", 9, "bold" if primary else "normal"),
             bg=THEME["primary"] if primary else "#ffffff",
             fg="#ffffff" if primary else THEME["fg"],
+            disabledforeground="#ffffff" if primary else "#9E9E9E",
             activebackground=THEME["secondary"] if primary else THEME["border"],
             activeforeground="#ffffff" if primary else THEME["fg"],
             relief="flat",
@@ -4775,6 +4823,7 @@ def open_settings_window(parent=None):
             font=("Segoe UI", 9, "bold" if primary else "normal"),
             bg=THEME["primary"] if primary else "#ffffff",
             fg="#ffffff" if primary else THEME["fg"],
+            disabledforeground="#ffffff" if primary else "#9E9E9E",
             activebackground=THEME["secondary"] if primary else THEME["border"],
             activeforeground="#ffffff" if primary else THEME["fg"],
             relief="flat",
@@ -4871,7 +4920,7 @@ def open_settings_window(parent=None):
 
     tk.Checkbutton(
         sys_card,
-        text="Auto-update yt-dlp, Pillow & rembg in background",
+        text="Auto-update yt-dlp & Pillow in background",
         variable=auto_update_packages_var,
         command=toggle_auto_update_packages,
         font=("Segoe UI", 9),
@@ -4935,22 +4984,35 @@ def open_settings_window(parent=None):
 menubar = tk.Menu(root)
 root.config(menu=menubar)
 
+try:
+    from desktop_tools.shared.menu_icons import build_menu_icons as _build_menu_icons
+
+    _MENU_ICONS = _build_menu_icons(root)
+except Exception:
+    _MENU_ICONS = {}
+
+
+def _menu_icon_kwargs(key: str) -> dict:
+    icon = _MENU_ICONS.get(key)
+    return {"image": icon, "compound": "left"} if icon is not None else {}
+
+
 # File Menu
 file_menu = tk.Menu(menubar, tearoff=0)
 menubar.add_cascade(label="File", menu=file_menu)
-file_menu.add_command(label="Open Folder", command=open_download_folder)
-file_menu.add_command(label="Choose Folder", command=choose_download_folder)
+file_menu.add_command(label="Open Folder", command=open_download_folder, **_menu_icon_kwargs("open_folder"))
+file_menu.add_command(label="Choose Folder", command=choose_download_folder, **_menu_icon_kwargs("choose_folder"))
 file_menu.add_separator()
-file_menu.add_command(label="Exit", command=lambda: exit_application())
+file_menu.add_command(label="Exit", command=lambda: exit_application(), **_menu_icon_kwargs("exit"))
 
 # Settings Menu (clean, organized popup)
 auto_update_packages_var = tk.BooleanVar(value=bool(app_settings.get('auto_update_packages', True)))
 settings_menu = tk.Menu(menubar, tearoff=0)
 menubar.add_cascade(label="Settings", menu=settings_menu)
-settings_menu.add_command(label="Preferences...", accelerator="Ctrl+,", command=open_settings_window)
-settings_menu.add_command(label="FFmpeg...", command=open_ffmpeg_settings)
+settings_menu.add_command(label="Preferences...", accelerator="Ctrl+,", command=open_settings_window, **_menu_icon_kwargs("preferences"))
+settings_menu.add_command(label="FFmpeg...", command=open_ffmpeg_settings, **_menu_icon_kwargs("ffmpeg"))
 settings_menu.add_separator()
-settings_menu.add_command(label="Restore Default Settings", command=restore_default_settings)
+settings_menu.add_command(label="Restore Default Settings", command=restore_default_settings, **_menu_icon_kwargs("restore"))
 root.bind("<Control-comma>", lambda _event: open_settings_window())
 
 # Tools Menu + Customizable Tool Shortcuts
@@ -4958,7 +5020,9 @@ _TOOL_SHORTCUT_SPECS = (
     ("converter", "Video Converter", CONVERTER_HOTKEY_ID, CONVERTER_HOTKEY_LABEL),
     ("audio_converter", "Audio Converter", AUDIO_CONVERTER_HOTKEY_ID, "Ctrl+Shift+M"),
     ("image_converter", "Image Converter", IMAGE_CONVERTER_HOTKEY_ID, "Ctrl+Shift+I"),
-    ("background_remover", "BG Remover", BG_REMOVER_HOTKEY_ID, BG_REMOVER_HOTKEY_LABEL),
+    ("data_recovery", "Data Recovery", DATA_RECOVERY_HOTKEY_ID, DATA_RECOVERY_HOTKEY_LABEL),
+    ("pdf_migrator", "Migrate PDF", PDF_MIGRATOR_HOTKEY_ID, PDF_MIGRATOR_HOTKEY_LABEL),
+    ("screen_ocr", "Screen OCR", SCREEN_OCR_HOTKEY_ID, SCREEN_OCR_HOTKEY_LABEL),
     ("screenshot", "YScreenshot", SCREENSHOT_HOTKEY_ID, SCREENSHOT_HOTKEY_LABEL),
     ("screen_recorder", "YScreenRecorder", SCREENRECORDER_HOTKEY_ID, SCREENRECORDER_HOTKEY_LABEL),
     ("anika", "Anika", ANIKA_HOTKEY_ID, ANIKA_HOTKEY_LABEL),
@@ -5295,25 +5359,27 @@ def open_tool_shortcuts_window(parent=None):
 _initial_tool_shortcuts = get_tool_shortcuts()
 tools_menu = tk.Menu(menubar, tearoff=0)
 menubar.add_cascade(label="Tools", menu=tools_menu)
-tools_menu.add_command(label="Video Converter", accelerator=_initial_tool_shortcuts.get("converter", ""), command=open_converter)
-tools_menu.add_command(label="Audio Converter", accelerator=_initial_tool_shortcuts.get("audio_converter", ""), command=open_audio_converter)
-tools_menu.add_command(label="Image Converter", accelerator=_initial_tool_shortcuts.get("image_converter", ""), command=open_image_converter)
-tools_menu.add_command(label="BG Remover", accelerator=_initial_tool_shortcuts.get("background_remover", ""), command=open_background_remover)
-tools_menu.add_command(label="YScreenshot", accelerator=_initial_tool_shortcuts.get("screenshot", ""), command=open_screenshot_studio)
-tools_menu.add_command(label="YScreenRecorder", accelerator=_initial_tool_shortcuts.get("screen_recorder", ""), command=open_yscreenrecorder)
+tools_menu.add_command(label="Video Converter", accelerator=_initial_tool_shortcuts.get("converter", ""), command=open_converter, **_menu_icon_kwargs("video_converter"))
+tools_menu.add_command(label="Audio Converter", accelerator=_initial_tool_shortcuts.get("audio_converter", ""), command=open_audio_converter, **_menu_icon_kwargs("audio_converter"))
+tools_menu.add_command(label="Image Converter", accelerator=_initial_tool_shortcuts.get("image_converter", ""), command=open_image_converter, **_menu_icon_kwargs("image_converter"))
+tools_menu.add_command(label="Data Recovery", accelerator=_initial_tool_shortcuts.get("data_recovery", ""), command=open_data_recovery, **_menu_icon_kwargs("data_recovery"))
+tools_menu.add_command(label="Migrate PDF", accelerator=_initial_tool_shortcuts.get("pdf_migrator", ""), command=open_pdf_migrator, **_menu_icon_kwargs("migrate_pdf"))
+tools_menu.add_command(label="Screen OCR", accelerator=_initial_tool_shortcuts.get("screen_ocr", ""), command=open_screen_ocr, **_menu_icon_kwargs("ocr"))
+tools_menu.add_command(label="YScreenshot", accelerator=_initial_tool_shortcuts.get("screenshot", ""), command=open_screenshot_studio, **_menu_icon_kwargs("screenshot"))
+tools_menu.add_command(label="YScreenRecorder", accelerator=_initial_tool_shortcuts.get("screen_recorder", ""), command=open_yscreenrecorder, **_menu_icon_kwargs("screen_recorder"))
 tools_menu.add_separator()
-tools_menu.add_command(label="Anika", accelerator=_initial_tool_shortcuts.get("anika", ""), command=open_anika)
+tools_menu.add_command(label="Anika", accelerator=_initial_tool_shortcuts.get("anika", ""), command=open_anika, **_menu_icon_kwargs("anika"))
 tools_menu.add_separator()
-tools_menu.add_command(label="Shortcut Settings...", command=open_tool_shortcuts_window)
+tools_menu.add_command(label="Shortcut Settings...", command=open_tool_shortcuts_window, **_menu_icon_kwargs("shortcuts"))
 
 # Help Menu
 help_menu = tk.Menu(menubar, tearoff=0)
 menubar.add_cascade(label="Help", menu=help_menu)
-help_menu.add_command(label="About Us", command=show_about_window)
-help_menu.add_command(label="Check for Updates", command=lambda: force_check_updates())
+help_menu.add_command(label="About Us", command=show_about_window, **_menu_icon_kwargs("about"))
+help_menu.add_command(label="Check for Updates", command=lambda: force_check_updates(), **_menu_icon_kwargs("updates"))
 help_menu.add_separator()
 help_menu.add_command(label="Report Issue", 
-    command=lambda: webbrowser.open("https://github.com/needyamin/media-downloader/issues"))
+    command=lambda: webbrowser.open("https://github.com/needyamin/media-downloader/issues"), **_menu_icon_kwargs("report_issue"))
 
 def force_check_updates():
     """Open the updater and apply a newer release when one is available."""
@@ -6015,14 +6081,13 @@ tray_thread = None
 screenshot_hotkey_thread = None
 screenshot_hotkey_thread_id = None
 converter_hotkey_registered = False
-background_remover_hotkey_registered = False
 screenshot_hotkey_registered = False
 screenrecorder_hotkey_registered = False
 anika_hotkey_registered = False
 
 def _run_screenshot_hotkey_listener():
     """Listen for the global desktop tool hotkeys while the app is in the background."""
-    global screenshot_hotkey_thread_id, converter_hotkey_registered, background_remover_hotkey_registered
+    global screenshot_hotkey_thread_id, converter_hotkey_registered
     global screenshot_hotkey_registered, screenrecorder_hotkey_registered, anika_hotkey_registered
 
     if not IS_WINDOWS:
@@ -6038,7 +6103,9 @@ def _run_screenshot_hotkey_listener():
         CONVERTER_HOTKEY_ID: trigger_converter,
         AUDIO_CONVERTER_HOTKEY_ID: open_audio_converter,
         IMAGE_CONVERTER_HOTKEY_ID: open_image_converter,
-        BG_REMOVER_HOTKEY_ID: trigger_background_remover,
+        DATA_RECOVERY_HOTKEY_ID: trigger_data_recovery,
+        PDF_MIGRATOR_HOTKEY_ID: trigger_pdf_migrator,
+        SCREEN_OCR_HOTKEY_ID: trigger_screen_ocr,
         SCREENSHOT_HOTKEY_ID: trigger_screenshot_studio,
         SCREENRECORDER_HOTKEY_ID: trigger_yscreenrecorder,
         ANIKA_HOTKEY_ID: trigger_anika,
@@ -6061,7 +6128,6 @@ def _run_screenshot_hotkey_listener():
                 log(f"Global {tool_name} hotkey unavailable: {label}")
 
         converter_hotkey_registered = CONVERTER_HOTKEY_ID in registered_ids
-        background_remover_hotkey_registered = BG_REMOVER_HOTKEY_ID in registered_ids
         screenshot_hotkey_registered = SCREENSHOT_HOTKEY_ID in registered_ids
         screenrecorder_hotkey_registered = SCREENRECORDER_HOTKEY_ID in registered_ids
         anika_hotkey_registered = ANIKA_HOTKEY_ID in registered_ids
@@ -6089,7 +6155,6 @@ def _run_screenshot_hotkey_listener():
             except Exception:
                 pass
         converter_hotkey_registered = False
-        background_remover_hotkey_registered = False
         screenshot_hotkey_registered = False
         screenrecorder_hotkey_registered = False
         anika_hotkey_registered = False
@@ -6502,7 +6567,9 @@ def build_tray_menu():
             item('Video Converter', lambda icon=None, menu_item=None: tray_run_ui_action(open_converter)),
             item('Audio Converter', lambda icon=None, menu_item=None: tray_run_ui_action(open_audio_converter)),
             item('Image Converter', lambda icon=None, menu_item=None: tray_run_ui_action(open_image_converter)),
-            item('BG Remover', lambda icon=None, menu_item=None: tray_run_ui_action(open_background_remover)),
+            item('Data Recovery', lambda icon=None, menu_item=None: tray_run_ui_action(open_data_recovery)),
+            item('Migrate PDF', lambda icon=None, menu_item=None: tray_run_ui_action(open_pdf_migrator)),
+            item('Screen OCR', lambda icon=None, menu_item=None: tray_run_ui_action(open_screen_ocr)),
             item('YScreenshot', lambda icon=None, menu_item=None: tray_run_ui_action(open_screenshot_studio)),
             item('YScreenRecorder', lambda icon=None, menu_item=None: tray_run_ui_action(open_yscreenrecorder)),
             item('Anika', lambda icon=None, menu_item=None: tray_run_ui_action(open_anika)),
@@ -6601,7 +6668,6 @@ def on_close():
 root.protocol('WM_DELETE_WINDOW', on_close)
 root.bind('<Unmap>', on_minimize)  # Handle minimize button click
 root.bind_all('<Control-Shift-V>', trigger_converter)
-root.bind_all('<Control-Shift-B>', trigger_background_remover)
 root.bind_all('<Control-Shift-Y>', trigger_screenshot_studio)
 root.bind_all('<Control-Shift-R>', trigger_yscreenrecorder)
 root.bind_all('<Control-Shift-A>', trigger_anika)
@@ -7282,7 +7348,7 @@ if __name__ == "__main__":
         # Check for updates on startup in the background
         start_app_update_check(user_initiated=False)
 
-        # Keep yt-dlp / Pillow / rembg current (source runtimes only)
+        # Keep yt-dlp / Pillow current (source runtimes only)
         start_pip_background_sync(user_initiated=False)
 
         create_tray_icon()
