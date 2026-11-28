@@ -10,9 +10,38 @@ import re
 import shutil
 import threading
 import time
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import requests
+
+from desktop_tools.shared.url_guard import URLBlockedError, validate_http_url
+
+
+def open_validated_stream(url, headers=None, max_hops=5, allowed_hosts=None):
+    """Open a download stream while validating every redirect hop.
+
+    Manual redirect following keeps each hop validated (scheme, host,
+    resolved public IP) and never lets requests follow a redirect into an
+    unvalidated target.
+    """
+    current = str(url)
+    for _hop in range(max_hops):
+        current = validate_http_url(current, allowed_hosts=allowed_hosts)
+        response = requests.get(
+            current,
+            stream=True,
+            timeout=30,
+            headers=headers,
+            allow_redirects=False,
+        )
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location", "")
+            next_url = urljoin(current, location)
+            response.close()
+            current = next_url
+            continue
+        return response
+    return None
 
 
 DOWNLOADABLE_EXTENSIONS = {
@@ -319,15 +348,26 @@ class DirectDownloadTask:
                 self._log(f"Starting direct download: {probe.filename}")
 
             self._set_state("downloading")
-            response = requests.get(probe.final_url, stream=True, timeout=30, headers=headers)
+            try:
+                safe_url = validate_http_url(probe.final_url)
+            except URLBlockedError as blocked:
+                self._log(f"Download blocked: {blocked}")
+                self._set_state("failed")
+                self.error_message = str(blocked)
+                return False
 
-            if resume_offset and response.status_code != 206:
+            response = open_validated_stream(safe_url, headers=headers)
+
+            if resume_offset and response is not None and response.status_code != 206:
                 self._log("Server ignored resume request. Restarting direct download from the beginning.")
                 response.close()
-                response = requests.get(probe.final_url, stream=True, timeout=30)
-                response.raise_for_status()
-                part_path.unlink(missing_ok=True)
-                resume_offset = 0
+                response = open_validated_stream(safe_url)
+
+            if response is None:
+                self._log("Download blocked: too many redirects or an unsafe hop.")
+                self._set_state("failed")
+                self.error_message = "Too many redirects or an unsafe redirect target."
+                return False
 
             response.raise_for_status()
 

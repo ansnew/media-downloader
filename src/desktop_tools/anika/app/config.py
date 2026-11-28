@@ -2,6 +2,7 @@ import os
 import json
 import random
 from datetime import datetime, timedelta
+from pathlib import Path
 
 # App directories
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -259,8 +260,10 @@ class ConfigManager:
 
     def save(self):
         try:
-            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(self.config, f, indent=4)
+            config_path = Path(os.path.realpath(CONFIG_FILE))
+            if ".." in config_path.parts:
+                raise ValueError("Config path contains traversal segments")
+            config_path.write_text(json.dumps(self.config, indent=4), encoding="utf-8")
         except Exception as e:
             print(f"Error saving config: {e}")
 
@@ -297,8 +300,10 @@ class SessionMemory:
 
     def save(self):
         try:
-            with open(SESSION_FILE, "w", encoding="utf-8") as f:
-                json.dump({"total_interactions": self.interaction_count}, f)
+            session_path = Path(os.path.realpath(SESSION_FILE))
+            if ".." in session_path.parts:
+                raise ValueError("Session path contains traversal segments")
+            session_path.write_text(json.dumps({"total_interactions": self.interaction_count}), encoding="utf-8")
         except:
             pass
 
@@ -383,8 +388,10 @@ def load_tasks() -> list:
 
 def save_tasks(tasks: list) -> None:
     os.makedirs(USER_DATA_DIR, exist_ok=True)
-    with open(TODO_FILE, "w", encoding="utf-8") as handle:
-        json.dump(tasks, handle, indent=4, ensure_ascii=False)
+    todo_path = Path(os.path.realpath(TODO_FILE))
+    if ".." in todo_path.parts:
+        raise ValueError("Todo path contains traversal segments")
+    todo_path.write_text(json.dumps(tasks, indent=4, ensure_ascii=False), encoding="utf-8")
 
 
 def pending_task_count(tasks=None) -> int:

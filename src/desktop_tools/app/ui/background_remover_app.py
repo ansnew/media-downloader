@@ -517,7 +517,7 @@ def _download_url_to_file(
         reporter(None, "Downloading… total size unknown, please wait…", force=True)
 
     try:
-        with open(temp_path, "wb") as handle:
+        with temp_path.open("wb") as handle:
             for chunk in response.iter_content(chunk_size=256 * 1024):
                 if not chunk:
                     continue

@@ -12,7 +12,9 @@ import zipfile
 
 import requests
 
+from desktop_tools.shared.direct_download import open_validated_stream
 from desktop_tools.shared.resources import get_user_data_dir
+from desktop_tools.shared.url_guard import RELEASE_HOSTS
 
 
 IS_WINDOWS = os.name == "nt"
@@ -313,7 +315,11 @@ def download_managed_ffmpeg(logger=None, progress_callback=None, release_tag: st
                 logger(f"Attempting to download FFmpeg from: {download_url}")
             _report_download_progress(progress_callback, "Starting FFmpeg download...", None)
 
-            response = requests.get(download_url, stream=True, timeout=30)
+            response = open_validated_stream(
+                download_url, allowed_hosts=RELEASE_HOSTS, max_hops=8,
+            )
+            if response is None:
+                raise requests.RequestException("Too many redirects during FFmpeg download")
             response.raise_for_status()
 
             total_size = int(response.headers.get("content-length", 0))
@@ -323,7 +329,7 @@ def download_managed_ffmpeg(logger=None, progress_callback=None, release_tag: st
             block_size = 64 * 1024
             zip_path = ffmpeg_dir / "ffmpeg.zip"
 
-            with open(zip_path, "wb") as zip_file:
+            with zip_path.open("wb") as zip_file:
                 for data in response.iter_content(block_size):
                     downloaded += len(data)
                     zip_file.write(data)

@@ -93,9 +93,10 @@ try:
         set_custom_ffmpeg_paths,
         update_managed_ffmpeg_if_needed,
     )
-    from desktop_tools.shared.direct_download import DirectDownloadError
+    from desktop_tools.shared.direct_download import DirectDownloadError, open_validated_stream
     from desktop_tools.shared.direct_download_manager import DirectDownloadManager
     from desktop_tools.shared.dependency_progress import DependencyProgressPanel, parse_progress_percent
+    from desktop_tools.shared.url_guard import RELEASE_HOSTS, URLBlockedError, validate_http_url
     from desktop_tools.shared import pip_updater
     pip_updater_available = True
 except Exception:
@@ -243,7 +244,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "3.0.0"
+    APP_VERSION_MAIN = "4.0.0"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150
@@ -543,8 +544,8 @@ def load_app_settings():
     if previous_root and previous_root != settings['download_root']:
         try:
             SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with open(SETTINGS_FILE, 'w', encoding='utf-8') as settings_file:
-                json.dump(settings, settings_file, indent=2)
+            settings_path = Path(SETTINGS_FILE).resolve()
+            settings_path.write_text(json.dumps(settings, indent=2), encoding='utf-8')
         except Exception:
             pass
     settings['video_quality'] = settings.get('video_quality') if settings.get('video_quality') in VALID_VIDEO_QUALITIES else 'best'
@@ -1502,8 +1503,8 @@ def save_app_settings():
     global app_settings
     try:
         app_settings = collect_app_settings()
-        with open(SETTINGS_FILE, 'w', encoding='utf-8') as settings_file:
-            json.dump(app_settings, settings_file, indent=2)
+        settings_path = Path(SETTINGS_FILE).resolve()
+        settings_path.write_text(json.dumps(app_settings, indent=2), encoding='utf-8')
     except Exception as e:
         print(f"Error saving settings: {e}")
 
@@ -2781,7 +2782,7 @@ def should_check_for_updates():
             return True
         
         # Read last check time
-        with open(UPDATE_CHECK_FILE, 'r') as f:
+        with open(Path(UPDATE_CHECK_FILE).resolve(), 'r') as f:
             last_check = float(f.read().strip())
         
         time_since_last_check = time.time() - last_check
@@ -2799,8 +2800,10 @@ def update_check_timestamp():
     """Update the timestamp of last update check."""
     try:
         UPDATE_CHECK_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(UPDATE_CHECK_FILE, 'w') as f:
-            f.write(str(time.time()))
+        check_file = Path(UPDATE_CHECK_FILE).resolve()
+        if ".." in check_file.parts:
+            raise ValueError("Update check file path contains traversal segments")
+        check_file.write_text(str(time.time()), encoding="utf-8")
     except:
         pass
 
@@ -3281,7 +3284,20 @@ def download_and_install_update(release, user_initiated=False):
 
         update_dir = get_app_update_dir()
         safe_version = re.sub(r"[^A-Za-z0-9._-]+", "_", latest_version or "latest")
-        exe_path = update_dir / f"{safe_version}-{installer_asset['name']}"
+        # The asset name comes from a GitHub API response — keep only the
+        # basename and drop anything with separators or traversal segments.
+        raw_asset_name = str(installer_asset.get("name") or "").strip()
+        safe_asset_name = Path(raw_asset_name).name
+        if (
+            not safe_asset_name
+            or safe_asset_name in {".", ".."}
+            or safe_asset_name != raw_asset_name
+            or ".." in Path(safe_asset_name).parts
+        ):
+            raise RuntimeError(f"Unsafe installer asset name in release: {raw_asset_name!r}")
+        exe_path = (update_dir / f"{safe_version}-{safe_asset_name}").resolve()
+        if update_dir.resolve() not in exe_path.parents:
+            raise RuntimeError("Installer path escaped the update directory")
         part_path = Path(str(exe_path) + ".part")
 
         if exe_path.exists() and exe_path.stat().st_size > 0:
@@ -3295,7 +3311,13 @@ def download_and_install_update(release, user_initiated=False):
         begin_dep_job("app-update", "App update", f"Downloading update {latest_version}...", percent=0)
         refresh_update_system_ui(status=f"Downloading update {latest_version}…", apply_enabled=False)
 
-        response = requests.get(download_url, stream=True, timeout=30)
+        try:
+            safe_download_url = validate_http_url(download_url, allowed_hosts=RELEASE_HOSTS)
+        except URLBlockedError as blocked:
+            raise RuntimeError(f"Update download blocked: {blocked}") from blocked
+        response = open_validated_stream(safe_download_url, allowed_hosts=RELEASE_HOSTS, max_hops=8)
+        if response is None:
+            raise RuntimeError("Update download blocked: too many redirects")
         response.raise_for_status()
 
         total_size = int(response.headers.get("content-length", 0))
@@ -3305,7 +3327,7 @@ def download_and_install_update(release, user_initiated=False):
         last_ui_at = 0.0
         last_unknown_report = 0
 
-        with open(part_path, "wb") as handle:
+        with part_path.open("wb") as handle:
             for chunk in response.iter_content(chunk_size=256 * 1024):
                 if not chunk:
                     continue
@@ -4579,8 +4601,7 @@ def verify_output_directories():
             test_file = (resolved_dir / "write_test.tmp").resolve()
             if ".." in test_file.parts or resolved_dir not in test_file.parents:
                 raise ValueError(f"Write test path escaped the download folder: {test_file}")
-            with open(test_file, 'w') as f:
-                f.write("write test")
+            test_file.write_text("write test", encoding="utf-8")
             if test_file.exists():
                 test_file.unlink()
             print("Download folder is writable")
@@ -5608,9 +5629,11 @@ def download_media(is_audio, url=None):
                 
                 # Test write access to output directory
                 try:
-                    test_file = output_path / "test_write.tmp"
-                    with open(test_file, 'w') as f:
-                        f.write("test")
+                    resolved_dir = Path(output_path).resolve()
+                    test_file = (resolved_dir / "test_write.tmp").resolve()
+                    if ".." in test_file.parts or resolved_dir not in test_file.parents:
+                        raise ValueError("Write test path escaped the output folder")
+                    test_file.write_text("test", encoding="utf-8")
                     test_file.unlink()
                     print("Output directory is writable")
                 except Exception as e:
