@@ -2,7 +2,7 @@
 
 Desktop suite for downloading video and audio, managing direct downloads (IDM-style), converting video/audio/images, merging images & PDFs, recovering deleted files, extracting screen text via OCR, taking annotated screenshots, and recording the screen. Includes **Anika**, an optional desktop assistant for break reminders, daily tasks, a workday timer, and playful modes.
 
-<img width="870" height="885" alt="Screenshot 2026-11-28 141134" src="https://github.com/user-attachments/assets/fedefd09-d79d-4aa1-b4d9-3d7a6157d589" />
+<img width="883" height="896" alt="Screenshot 2026-11-29 151448" src="https://github.com/user-attachments/assets/4ad182c0-4768-40de-8823-46b34ae1d95c" />
 
 Free, MIT licensed, no account. **Version 4.1.5**. Windows and Linux.
 
