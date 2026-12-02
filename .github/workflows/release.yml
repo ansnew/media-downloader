@@ -165,8 +165,9 @@ jobs:
           files=(dist/MediaDownloader_Setup.exe dist/MediaDownloader_*_x64.msix dist/Media-Downloader-x86_64.AppImage dist/SHA256SUMS.txt dist/build-info.json)
 
           if gh release view "$tag" --json id > /dev/null 2>&1; then
-            echo "Release $tag exists — uploading assets."
+            echo "Release $tag exists — uploading assets and ensuring published."
             gh release upload "$tag" "${files[@]}" --clobber
+            gh release edit "$tag" --draft=false --latest --title "Media Downloader $tag"
           else
-            gh release create "$tag" "${files[@]}" --title "Media Downloader $tag" --generate-notes
+            gh release create "$tag" "${files[@]}" --title "Media Downloader $tag" --latest --generate-notes
           fi

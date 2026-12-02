@@ -301,7 +301,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "4.2.0"
+    APP_VERSION_MAIN = "4.2.1"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150

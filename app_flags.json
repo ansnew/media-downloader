@@ -21,7 +21,7 @@
     "record_finish": "Ctrl+Shift+S"
   },
   "versions": {
-    "media_downloader": "4.2.0"
+    "media_downloader": "4.2.1"
   },
   "paths": {
     "download_root_dirname": "AnsNewTech Downloads",
