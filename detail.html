@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="How the Python app of Media Downloader works.">
+  <meta name="description" content="How the Python desktop suite of Media Downloader by ANSNEW TECH. works.">
   <title>How this project works — Media Downloader</title>
   <link rel="icon" href="https://download.ansnew.com/favicon.ico" type="image/x-icon">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -42,11 +42,11 @@
   <div class="wrap">
     <nav><a href="README.md">← README</a> · <a href="privacy.html">Privacy</a></nav>
     <h1>How this project works</h1>
-    <p class="meta">Media Downloader 4.2.1 · Python desktop app</p>
+    <p class="meta">Media Downloader 4.2.1 · Python desktop suite by ANSNEW TECH.</p>
 
     <div class="ok">
       <strong>The app is the Python program you start with <code>python run.py</code>.</strong>
-      It is the full CustomTkinter / Tk program in <code>src/desktop_tools</code>. That is the GUI to use.
+      It is the full Tkinter / CustomTkinter desktop suite in <code>src/desktop_tools</code>.
     </div>
 
     <h2>Contents</h2>
@@ -61,54 +61,61 @@
     <h2 id="start">How to start the app</h2>
     <p>From the project folder in PowerShell or a terminal:</p>
     <pre>python run.py</pre>
-    <p><code>run.py</code> adds <code>src</code> to the Python path and calls <code>desktop_tools.tools.media_downloader.main.run_main_app</code>. That opens the hub you already know: downloads, converters, screenshot, recorder, and Anika.</p>
-    <p>The runtime packages are listed in <code>src/desktop_tools/app/requirements.txt</code>: Pillow, pyperclip, pystray, validators, CustomTkinter, keyboard, yt-dlp, and the libraries those pull in. Install them with:</p>
+    <p><code>run.py</code> adds <code>src</code> to the Python path and calls <code>desktop_tools.tools.media_downloader.main.run_main_app</code>. That opens the main hub with downloads, the IDM-style Download Manager, converters, Data Recovery, Migrate PDF, Screen OCR, YScreenshot, YScreenRecorder, Anika, and LingoLearn.</p>
+    <p>The runtime packages are listed in <code>src/desktop_tools/app/requirements.txt</code>: Pillow, pyperclip, pystray, validators, CustomTkinter, keyboard, pypdf, yt-dlp, and supporting libraries. Install them with:</p>
     <pre>pip install -r src/desktop_tools/app/requirements.txt</pre>
-    <p><code>tkinter</code> ships with Python on Windows; on Linux install your distribution's python3-tk package.</p>
+    <p><code>tkinter</code> ships with Python on Windows; on Linux install your distribution's <code>python3-tk</code> package.</p>
 
     <h2 id="python">The Python app</h2>
-    <p>Source is <code>src/desktop_tools</code>. The hub and tools are Tk windows. Dependencies are listed in <code>src/desktop_tools/app/requirements.txt</code>. There is no virtual environment in the repo; packages go into your per-user Python install.</p>
+    <p>Source lives under <code>src/desktop_tools</code>. Each tool opens as an independent window (never pulling the main hub in front when launched from the tray or hotkeys):</p>
     <ul>
-      <li><code>app/media_download.py</code> — main download window, yt-dlp, and the direct-file queue</li>
-      <li><code>app/ui/converter_app.py</code> — FFmpeg converter</li>
-      <li><code>app/ui/screenshot_app.py</code> — region screenshot</li>
-      <li><code>app/ui/yscreenrecorder_app.py</code> — region recorder</li>
-      <li><code>anika/</code> — the pet assistant, with the PNG sprites under <code>anika/resources</code></li>
-      <li><code>shared/</code> — FFmpeg lookup, direct-download history, user-data paths</li>
+      <li><code>app/media_download.py</code> — main download hub, yt-dlp integration, IDM-style Download Manager, direct-link auto-catch dialog, dedicated Download Manager Options, About Us (ANSNEW TECH.), and About Me</li>
+      <li><code>app/ui/converter_app.py</code>, <code>audio_converter_app.py</code>, <code>image_converter_app.py</code> — FFmpeg &amp; Pillow media converters</li>
+      <li><code>app/ui/data_recovery_app.py</code> &amp; <code>shared/data_recovery.py</code> — read-only Recycle Bin, NTFS <code>$MFT</code>, and raw carving recovery (per-tool UAC elevation)</li>
+      <li><code>app/ui/pdf_migrator_app.py</code> — image &amp; PDF merger with thumbnails and drag-to-reorder</li>
+      <li><code>app/ui/ocr_app.py</code> — region OCR using Tesseract OCR or Windows Built-in WinRT OCR</li>
+      <li><code>app/ui/screenshot_app.py</code> — YScreenshot with 3× anti-aliased tools, unified 2-row dock, and <code>⇕ Scroll</code> long-screenshot capture</li>
+      <li><code>app/ui/yscreenrecorder_app.py</code> — YScreenRecorder with pause/resume segments, clean window exclusion, and auto-close + open saved folder</li>
+      <li><code>app/ui/lingolearn_app.py</code> — zero-lag Windows <code>Ctrl + Select Text</code> / <code>Select Text + Ctrl</code> phonetics &amp; translation Lens popup with persistent SAPI TTS voice, speed, volume, and language settings</li>
+      <li><code>anika/</code> — Anika desktop companion with 6-frame physical walk motion, dynamic dance frames, reminders, and sprites under <code>anika/resources</code></li>
+      <li><code>shared/</code> — FFmpeg lookup, packaged yt-dlp PyPI wheel overlay updater, menu &amp; toolbar vector icons, capture privacy, direct-download history, and user-data paths</li>
     </ul>
-    <p>Python finds yt-dlp and FFmpeg the way it always has: installed tools, <code>PATH</code>, or copies it manages under your user data folder.</p>
 
     <h2 id="stored">What the app stores</h2>
-    <p>Behavior flags live in <code>app_flags.json</code> in the repo (version, hotkeys, blocked domains, download folder name). Everything the app creates goes to one user data folder:</p>
+    <p>Behavior flags live in <code>app_flags.json</code> in the repo (version, default hotkeys, blocked domains, download folder name). Clipboard monitoring keeps only the single latest copied URL (with SHA-256 fingerprinting so large copied text is never held in RAM). Everything the app creates goes to one user data folder:</p>
     <ul>
       <li>Windows: <code>%LOCALAPPDATA%\Media Downloader</code></li>
       <li>Linux: <code>$XDG_DATA_HOME/Media Downloader</code> or <code>~/.local/share/Media Downloader</code></li>
     </ul>
-    <p>Inside that folder: <code>direct_download_history.json</code>, <code>ffmpeg/</code>, <code>yt-dlp/</code>, and <code>anika/</code> (<code>config.json</code>, <code>todo.json</code>, <code>session.json</code>). Default downloads go to <code>Downloads\AnsNewTech Downloads</code>. Recordings use the <code>YScreenRecorder</code> folder name from the flags file.</p>
+    <p>Inside that folder: <code>direct_download_history.json</code>, <code>lingolearn_settings.json</code>, <code>ffmpeg/</code>, <code>yt-dlp/override/</code> (packaged <code>.exe</code> yt-dlp updates), and <code>anika/</code> (<code>config.json</code>, <code>todo.json</code>, <code>session.json</code>). Default downloads go to your Downloads folder (or any folder chosen in Settings). Recordings use the <code>YScreenRecorder</code> folder name from the flags file.</p>
 
     <h2 id="tools">Tool by tool</h2>
     <table>
       <tr><th>Tool</th><th>How it works</th></tr>
-      <tr><td>Site download</td><td>yt-dlp through the Python package: info JSON, progress template, format, playlist limit, cancel by killing the process</td></tr>
-      <tr><td>Direct files</td><td>Queue with pause and resume, sidecars <code>*.part</code> and <code>*.part.json</code>. History is kept in <code>direct_download_history.json</code></td></tr>
-      <tr><td>Converter</td><td>FFmpeg presets Fast copy, Balanced, High</td></tr>
-      <tr><td>Screenshot</td><td>Dimmed overlay, drag a region, save PNG or copy to clipboard</td></tr>
-      <tr><td>Recorder</td><td>FFmpeg region capture. Pause ends a segment. Finish concatenates segments</td></tr>
-      <tr><td>Anika</td><td>Sprite window and the PNG set in <code>anika/resources</code>, JSON settings and tasks</td></tr>
+      <tr><td>Site download</td><td>yt-dlp through the Python package: info preview, quality/format selection, playlist limit, and background auto-updates (both source and packaged <code>.exe</code>)</td></tr>
+      <tr><td>Download Manager</td><td>IDM-style GUI with 32×32 icon toolbar, collapsible Categories tree, pause/resume queue (<code>*.part</code> + <code>*.part.json</code>), auto-catch dialog for copied direct links, and separate Download Manager Options</td></tr>
+      <tr><td>Video / Audio / Image Converters</td><td>FFmpeg &amp; Pillow batch conversion, stream-copy when codecs match, and video-to-GIF export</td></tr>
+      <tr><td>Data Recovery</td><td>Read-only Recycle Bin scan, Deep NTFS <code>$MFT</code> scan with 512-byte header &amp; SSD TRIM checks, and Raw Signature Carving</td></tr>
+      <tr><td>Migrate PDF</td><td>Merges images and PDFs via <code>pypdf</code> &amp; Pillow with serial numbering, inline previews, and drag-to-reorder</td></tr>
+      <tr><td>Screen OCR</td><td>Region capture overlay + dual OCR engine (Tesseract OCR &amp; Windows Built-in WinRT OCR)</td></tr>
+      <tr><td>YScreenshot</td><td>8-handle resize &amp; move, 3× anti-aliased annotation dock, <code>⇕ Scroll</code> stitching, Copy/Save auto-close, app windows excluded</td></tr>
+      <tr><td>YScreenRecorder</td><td>FFmpeg region/fullscreen capture with pause/resume segments; auto-closes overlay and opens the saved video folder when finished</td></tr>
+      <tr><td>Anika</td><td>Desktop companion with 6-frame physical walk cycle, dynamic multi-frame dance, reminders, and JSON tasks</td></tr>
+      <tr><td>LingoLearn</td><td>Background <code>Ctrl + Select Text</code> / <code>Select Text + Ctrl</code> Lens popup showing IPA phonetics, translation, English definitions, SAPI speech, and Google Translate, with voice/speed/volume/language settings</td></tr>
     </table>
-    <p>Hotkeys, from <code>app_flags.json</code>: Ctrl+Shift+V converter, Y screenshot, R recorder, A Anika, P pause recording, S finish recording.</p>
+    <p>Default hotkeys (customizable in <strong>Tools → Shortcut Settings...</strong>): <code>Ctrl+Shift+V</code> Video Converter, <code>M</code> Audio Converter, <code>I</code> Image Converter, <code>D</code> Data Recovery, <code>G</code> Migrate PDF, <code>O</code> Screen OCR, <code>Y</code> YScreenshot, <code>R</code> YScreenRecorder, <code>A</code> Anika, <code>L</code> LingoLearn, <code>P</code> pause recording, <code>S</code> finish recording, and <code>Ctrl+,</code> Preferences.</p>
 
     <h2 id="layout">Folder layout</h2>
     <pre>media-downloader/
   run.py                 Python launcher
-  src/desktop_tools/     Python app
-  app_flags.json         Behavior flags
-  privacy.html
-  detail.html            this page
-  README.md
-  LICENSE</pre>
+  src/desktop_tools/     Python desktop suite
+  app_flags.json         Behavior flags &amp; default hotkeys
+  privacy.html           Privacy policy
+  detail.html            This page
+  README.md              Overview &amp; shortcuts
+  LICENSE                MIT License</pre>
 
-    <p>License: <a href="LICENSE">MIT</a>. Privacy: <a href="privacy.html">privacy.html</a>. Author: <a href="https://github.com/needyamin">Md Yamin Hossain</a>.</p>
+    <p>License: <a href="LICENSE">MIT</a>. Privacy: <a href="privacy.html">privacy.html</a>. Publisher: <strong>ANSNEW TECH.</strong> · Author: <a href="https://github.com/needyamin">Md Yamin Hossain</a>.</p>
   </div>
 </body>
 </html>
