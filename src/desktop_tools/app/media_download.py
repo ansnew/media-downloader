@@ -3500,8 +3500,8 @@ def prompt_add_url_to_download_list(initial_url=None, auto_triggered=False):
     _add_direct_dialog = dlg
     dlg.title("Add Direct Download")
     dlg.configure(bg=THEME["bg"])
-    dlg.geometry("640x305")
-    dlg.minsize(560, 285)
+    dlg.geometry("660x370")
+    dlg.minsize(580, 350)
     apply_window_icon(dlg, app_id="needyamin.media_downloader")
 
     def _close(_event=None):
@@ -3682,6 +3682,11 @@ def prompt_add_url_to_download_list(initial_url=None, auto_triggered=False):
         pady=7,
     ).pack(side="right", padx=(0, 8))
 
+    dlg.update_idletasks()
+    req_w = max(660, dlg.winfo_reqwidth() + 16)
+    req_h = max(370, dlg.winfo_reqheight() + 16)
+    dlg.geometry(f"{req_w}x{req_h}")
+    dlg.minsize(min(580, req_w), req_h)
     present_tool_window(dlg)
     dlg.after(40, lambda: (dlg.winfo_exists() and entry.focus_set(), dlg.winfo_exists() and entry.selection_range(0, tk.END)))
     return dlg
@@ -5842,7 +5847,45 @@ def open_settings_window(parent=None):
         activeforeground=THEME["fg"],
         selectcolor="#ffffff",
         highlightthickness=0,
-    ).pack(anchor="w", pady=(4, 8))
+    ).pack(anchor="w", pady=(4, 4))
+
+    try:
+        from desktop_tools.app.ui.lingolearn_app import (
+            get_lingolearn_controller,
+            load_lingolearn_settings,
+        )
+        _ll_initial = bool(load_lingolearn_settings().get("enabled", True))
+    except Exception:
+        _ll_initial = True
+
+    lingolearn_enabled_var = tk.BooleanVar(value=_ll_initial)
+
+    def _toggle_lingolearn_from_settings():
+        try:
+            from desktop_tools.app.ui.lingolearn_app import get_lingolearn_controller
+            ctrl = get_lingolearn_controller(parent=root)
+            if lingolearn_enabled_var.get():
+                ctrl.enable_listener()
+            else:
+                ctrl.disable_listener()
+            ctrl._persist_settings()
+            log(f"LingoLearn background listener {'enabled' if lingolearn_enabled_var.get() else 'disabled'}.")
+        except Exception as exc:
+            log(f"Could not update LingoLearn setting: {exc}")
+
+    tk.Checkbutton(
+        sys_card,
+        text="Enable LingoLearn (Ctrl + Select Text phonetics)",
+        variable=lingolearn_enabled_var,
+        command=_toggle_lingolearn_from_settings,
+        font=("Segoe UI", 9),
+        bg=THEME["light_gray"],
+        fg=THEME["fg"],
+        activebackground=THEME["light_gray"],
+        activeforeground=THEME["fg"],
+        selectcolor="#ffffff",
+        highlightthickness=0,
+    ).pack(anchor="w", pady=(0, 8))
 
     _btn(sys_card, "Update Libraries Now", update_libraries_now).pack(anchor="w")
 

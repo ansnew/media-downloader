@@ -14,7 +14,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APP_NAME "Media Downloader"
-!define APP_PUBLISHER "Md Yamin Hossain"
+!define APP_PUBLISHER "ANSNEW TECH."
 !define APP_URL "https://github.com/needyamin/media-downloader"
 !define APP_EXE_NAME "Media-Downloader.exe"
 !define APP_ANIKA_EXE "Anika.exe"

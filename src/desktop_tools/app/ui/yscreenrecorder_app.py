@@ -151,6 +151,21 @@ def _default_recording_dir(preferred: Path | None = None) -> Path:
     raise RuntimeError("Could not find a writable folder for recordings.")
 
 
+def _reveal_in_folder(path: Path) -> None:
+    """Open the saved video's folder directly (highlighting the saved file on Windows)."""
+    resolved = path.resolve()
+    if sys.platform.startswith("win"):
+        try:
+            if resolved.is_file():
+                subprocess.Popen(["explorer", "/select,", str(resolved)])
+            else:
+                subprocess.Popen(["explorer", str(resolved)])
+            return
+        except Exception:
+            pass
+    _open_path(resolved.parent if resolved.is_file() else resolved)
+
+
 def _open_path(path: Path) -> None:
     """Open a file or folder in the system shell."""
     if sys.platform.startswith("win"):
@@ -1225,11 +1240,14 @@ class YScreenRecorderOverlay(tk.Toplevel):
             return False
 
         self.status_var.set(f"Recording saved to {output_path.name}")
-        self.summary_var.set("MP4 ready. Play Last or Open Folder to review it.")
+        self.summary_var.set("MP4 ready.")
         self._discard_recording_session(reset_timer=False)
         self.timer_var.set(final_duration_text)
-        self._refresh_overlay()
-        self.after(0, self.open_output_dir)
+        # Clear selected area overlay, open the saved video folder directly, and close recorder
+        self.selection_box = None
+        self._clear_selection_items()
+        _reveal_in_folder(output_path)
+        self.on_close()
         return True
 
     def _point(self, event):
@@ -1258,6 +1276,11 @@ class YScreenRecorderOverlay(tk.Toplevel):
         self.selection_photo = None
 
     def _refresh_overlay(self):
+        try:
+            if not self.winfo_exists() or not self.canvas.winfo_exists():
+                return
+        except Exception:
+            return
         self._clear_selection_items()
 
         if self.selection_box is not None:
@@ -1917,7 +1940,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
                 self.recording_state = "paused"
                 self.status_var.set("Saving recording...")
                 self.summary_var.set("Building final MP4 from the recorded parts.")
-                self._save_recording_session()
+                if self._save_recording_session():
+                    return
         else:
             error_line = next((line for line in reversed(self._stderr_lines) if line), "Recording stopped before a file was created.")
             if self.recording_segments:
@@ -1928,7 +1952,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
                 self.status_var.set(error_line)
                 self.summary_var.set("Choose a mode and start a new recording.")
                 self._discard_recording_session()
-        self._refresh_overlay()
+        if self.winfo_exists():
+            self._refresh_overlay()
 
     def play_last_recording(self):
         if last_recording_path is None or not last_recording_path.exists():
