@@ -9,6 +9,7 @@ from desktop_tools.app.ui.entrypoints import (
     open_data_recovery as _open_data_recovery,
     open_pdf_migrator as _open_pdf_migrator,
     open_screen_ocr as _open_screen_ocr,
+    open_lingolearn as _open_lingolearn,
     open_screenshot_studio as _open_screenshot_studio,
     open_anika as _open_anika,
     open_anika_settings as _open_anika_settings,
@@ -44,6 +45,11 @@ def open_pdf_migrator(parent=None, default_output_dir=None):
 def open_screen_ocr(parent=None):
     """Open Screen OCR (YScreenshot-style capture + OCR text GUI)."""
     return _open_screen_ocr(parent)
+
+
+def open_lingolearn(parent=None):
+    """Open LingoLearn Phonetics (Ctrl + Selected Text Lens popup)."""
+    return _open_lingolearn(parent)
 
 
 def open_screenshot_studio(parent=None):

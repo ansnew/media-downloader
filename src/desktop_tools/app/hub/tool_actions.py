@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from desktop_tools.shared.resources import present_tool_window
 from desktop_tools.tools.media_downloader.launchers import (
     open_converter as launch_converter_tool,
     open_audio_converter as launch_audio_converter_tool,
@@ -9,6 +10,7 @@ from desktop_tools.tools.media_downloader.launchers import (
     open_data_recovery as launch_data_recovery_tool,
     open_pdf_migrator as launch_pdf_migrator_tool,
     open_screen_ocr as launch_screen_ocr_tool,
+    open_lingolearn as launch_lingolearn_tool,
     open_screenshot_studio as launch_screenshot_tool,
     open_anika as launch_anika_tool,
     open_anika_settings as launch_anika_settings_tool,
@@ -17,10 +19,11 @@ from desktop_tools.tools.media_downloader.launchers import (
 
 
 def open_tool_window(*, launcher, root, log, messagebox_module, success_log_message, error_title, error_message):
-    """Open a desktop tool and consistently handle logging and errors."""
+    """Open a desktop tool and consistently handle logging, foregrounding, and errors."""
     try:
         opened_window = launcher(root)
         if opened_window is not None:
+            present_tool_window(opened_window)
             log(success_log_message)
         elif success_log_message:
             log(success_log_message)
@@ -98,6 +101,18 @@ def open_screen_ocr(*, root, log, messagebox_module):
         success_log_message="Opened Screen OCR",
         error_title="Screen OCR Error",
         error_message="Could not open Screen OCR",
+    )
+
+
+def open_lingolearn(*, root, log, messagebox_module):
+    open_tool_window(
+        launcher=launch_lingolearn_tool,
+        root=root,
+        log=log,
+        messagebox_module=messagebox_module,
+        success_log_message="Opened LingoLearn",
+        error_title="LingoLearn Error",
+        error_message="Could not open LingoLearn",
     )
 
 

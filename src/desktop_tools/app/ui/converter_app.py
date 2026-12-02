@@ -660,9 +660,7 @@ def open_converter_window(parent=None, default_output_dir=None):
         return converter_window
 
     converter_window = ConverterApp(parent=parent, default_output_dir=default_output_dir)
-    if parent is not None and parent.winfo_exists():
-        converter_window.transient(parent)
-        converter_window.after_idle(lambda: center_window(converter_window, parent))
+    converter_window.after_idle(lambda: center_window(converter_window))
     return converter_window
 
 

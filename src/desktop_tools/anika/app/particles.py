@@ -275,6 +275,29 @@ class ParticleSystem:
             self.canvas, x, y, vx, vy, color, size, "star", max_life=life
         ))
 
+    def add_footstep_puff(self, x, y, direction=1):
+        """Subtle dust/sparkle puff kicked up behind Anika's trailing boot on foot-plant."""
+        colors = ["#e9d5ff", "#f3e8ff", "#fde68a"]
+        for _ in range(2):
+            vx = direction * random.uniform(0.5, 1.5) + random.uniform(-0.25, 0.25)
+            vy = -random.uniform(0.35, 1.05)
+            color = random.choice(colors)
+            size = random.uniform(3.2, 5.2)
+            life = random.randint(10, 16)
+            p = Particle(
+                self.canvas,
+                x + random.uniform(-3, 3),
+                y + random.uniform(-2, 2),
+                vx,
+                vy,
+                color,
+                size,
+                "magic_dot",
+                max_life=life,
+            )
+            p.float_up = True
+            self.particles.append(p)
+
     def add_weather_rain(self, width, count=2):
         """Falling rain at the top."""
         for _ in range(count):

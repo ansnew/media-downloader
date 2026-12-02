@@ -8,6 +8,7 @@ from desktop_tools.app.ui.image_converter_app import open_image_converter_window
 from desktop_tools.app.ui.data_recovery_app import open_data_recovery
 from desktop_tools.app.ui.pdf_migrator_app import open_pdf_migrator as _open_pdf_migrator
 from desktop_tools.app.ui.ocr_app import open_screen_ocr
+from desktop_tools.app.ui.lingolearn_app import open_lingolearn
 from desktop_tools.app.ui.screenshot_app import open_screenshot_studio
 from desktop_tools.app.ui.yscreenrecorder_app import open_yscreenrecorder
 from desktop_tools.app.ui.anika_app import open_anika
@@ -20,6 +21,7 @@ __all__ = [
     "open_data_recovery",
     "open_pdf_migrator",
     "open_screen_ocr",
+    "open_lingolearn",
     "open_screenshot_studio",
     "open_yscreenrecorder",
     "open_anika",

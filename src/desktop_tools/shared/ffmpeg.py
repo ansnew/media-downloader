@@ -170,7 +170,7 @@ def record_managed_ffmpeg_state(
 
 
 def fetch_latest_ffmpeg_release_info(logger=None) -> dict | None:
-    """Fetch the latest FFmpeg release metadata used for auto-updates."""
+    """Fetch the latest FFmpeg release metadata used for auto-updates (with web-redirect fallback)."""
     try:
         if logger:
             logger("Checking latest FFmpeg release information...")
@@ -183,7 +183,22 @@ def fetch_latest_ffmpeg_release_info(logger=None) -> dict | None:
         return response.json()
     except Exception as exc:
         if logger:
-            logger(f"Unable to fetch latest FFmpeg release info: {exc}")
+            logger(f"GitHub API FFmpeg check failed ({exc}); trying web redirect fallback...")
+        try:
+            web_resp = requests.get(
+                "https://github.com/BtbN/FFmpeg-Builds/releases/latest",
+                headers={"User-Agent": "media-downloader/ffmpeg-updater"},
+                timeout=15,
+                allow_redirects=True,
+            )
+            final_url = str(web_resp.url or "")
+            if "/releases/tag/" in final_url:
+                tag = final_url.split("/releases/tag/", 1)[1].split("?", 1)[0].strip("/")
+                if tag:
+                    return {"tag_name": tag}
+        except Exception as fallback_exc:
+            if logger:
+                logger(f"Unable to fetch latest FFmpeg release info: {fallback_exc}")
         return None
 
 
@@ -429,11 +444,8 @@ def update_managed_ffmpeg_if_needed(
         return ffmpeg_path, ffprobe_path, False
 
     latest_release = fetch_latest_ffmpeg_release_info(logger=logger)
-    if not latest_release:
-        return ffmpeg_path, ffprobe_path, False
-
-    latest_tag = str(latest_release.get("tag_name", "")).strip()
-    if not latest_tag:
+    latest_tag = str((latest_release or {}).get("tag_name", "")).strip()
+    if not latest_tag and not force:
         return ffmpeg_path, ffprobe_path, False
 
     metadata = load_managed_ffmpeg_metadata()
@@ -449,21 +461,22 @@ def update_managed_ffmpeg_if_needed(
         if logger:
             logger("No tracked FFmpeg release found. Downloading the latest FFmpeg now...")
 
-    if installed_tag == latest_tag and not force:
+    if latest_tag and installed_tag == latest_tag and not force:
         if logger:
             logger("FFmpeg is already up to date.")
         return ffmpeg_path, ffprobe_path, False
 
     if logger:
+        tag_display = latest_tag or "latest"
         if force:
-            logger(f"Force installing/updating FFmpeg to release {latest_tag}...")
+            logger(f"Force installing/updating FFmpeg to release {tag_display}...")
         else:
-            logger(f"Updating FFmpeg in background to release {latest_tag}...")
+            logger(f"Updating FFmpeg in background to release {tag_display}...")
 
     updated_ffmpeg_path, updated_ffprobe_path = download_managed_ffmpeg(
         logger=logger,
         progress_callback=progress_callback,
-        release_tag=latest_tag,
+        release_tag=latest_tag or None,
     )
     return updated_ffmpeg_path, updated_ffprobe_path, bool(updated_ffmpeg_path and updated_ffprobe_path)
 

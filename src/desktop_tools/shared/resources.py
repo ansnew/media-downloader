@@ -389,6 +389,41 @@ def center_window(window, parent=None) -> None:
         pass
 
 
+def present_tool_window(window) -> None:
+    """Bring a standalone tool/dialog window cleanly to the foreground without raising the main window.
+
+    Uses a brief topmost pulse on ``after_idle`` so Windows never lets the main hub
+    steal focus back after a menu click, tray click, or global hotkey.
+    """
+    if not _window_exists(window):
+        return
+
+    def _bring_front():
+        if not _window_exists(window):
+            return
+        try:
+            if not _window_is_borderless(window):
+                window.deiconify()
+                window.attributes("-topmost", True)
+                window.lift()
+                window.focus_force()
+                window.after(
+                    90,
+                    lambda: _window_exists(window) and window.attributes("-topmost", False),
+                )
+            else:
+                window.lift()
+        except Exception:
+            pass
+
+    try:
+        center_window(window)
+        _bring_front()
+        window.after_idle(_bring_front)
+    except Exception:
+        pass
+
+
 try:
     install_window_icon_hook()
 except Exception:

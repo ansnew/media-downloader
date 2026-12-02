@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import ctypes
 import io
 import math
 import sys
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import colorchooser, filedialog, messagebox
+from tkinter import colorchooser, filedialog, messagebox, ttk
 
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageGrab, ImageStat, ImageTk
 
 try:
     import win32clipboard
@@ -26,6 +27,7 @@ ensure_src_on_path(__file__)
 
 from desktop_tools.shared.capture_support import capture_desktop_snapshot, copy_image_to_linux_clipboard
 from desktop_tools.shared.capture_privacy import (
+    force_window_repaint,
     set_app_windows_capture_exclusion,
     set_widget_capture_exclusion,
 )
@@ -52,6 +54,7 @@ ACTION_SPECS = {
     "copy": {"icon": "⧉", "label": "Copy"},
     "undo": {"icon": "↶", "label": "Undo"},
     "redo": {"icon": "↷", "label": "Redo"},
+    "scroll": {"icon": "⇕", "label": "Scroll"},
     "save": {"icon": "⤓", "label": "Save"},
     "reset": {"icon": "⟲", "label": "Reset"},
     "close": {"icon": "✕", "label": "Close"},
@@ -142,6 +145,8 @@ class ScreenshotOverlay(tk.Toplevel):
         self.size_down_button = None
         self.size_up_button = None
         self.size_value_label = None
+        self.dock_frame = None
+        self.dock_window = None
         self.tool_window = None
         self.style_window = None
         self.action_window = None
@@ -159,6 +164,7 @@ class ScreenshotOverlay(tk.Toplevel):
         self._resize_origin_box = None
         self._move_box_origin = None
         self._move_box_anchor = None
+        self.background_image_item = None
 
         self.withdraw()
         self.overrideredirect(True)
@@ -176,7 +182,7 @@ class ScreenshotOverlay(tk.Toplevel):
             bg="black",
         )
         self.canvas.pack(fill="both", expand=True)
-        self.canvas.create_image(0, 0, anchor="nw", image=self.background_photo)
+        self.background_image_item = self.canvas.create_image(0, 0, anchor="nw", image=self.background_photo)
 
         self._build_toolbar()
         self._bind_events()
@@ -279,15 +285,20 @@ class ScreenshotOverlay(tk.Toplevel):
         )
 
     def _build_toolbar(self):
-        self.tool_frame = tk.Frame(
+        """Build ONE unified, smartly-placed 2-row Material dock (Tools on Row 1, Style + Actions on Row 2)."""
+        self.dock_frame = tk.Frame(
             self.canvas,
             bg=HUD_PANEL,
             highlightbackground=HUD_BORDER,
             highlightthickness=1,
             bd=0,
-            padx=4,
-            pady=4,
+            padx=12,
+            pady=10,
         )
+
+        # ── Row 1: All Drawing & Edit Tools ───────────────────────────────
+        self.tool_frame = tk.Frame(self.dock_frame, bg=HUD_PANEL)
+        self.tool_frame.pack(fill="x", pady=(0, 8))
 
         for tool_name, meta in TOOL_SPECS.items():
             button = self._make_toolbar_button(
@@ -295,22 +306,23 @@ class ScreenshotOverlay(tk.Toplevel):
                 meta["icon"],
                 meta["label"],
                 lambda name=tool_name: self.select_tool(name),
+                width=7,
             )
-            button.pack(fill="x", padx=2, pady=2)
+            button.pack(side="left", padx=3)
             self.toolbar_buttons[tool_name] = button
 
-        self.style_frame = tk.Frame(
-            self.canvas,
-            bg=HUD_PANEL,
-            highlightbackground=HUD_BORDER,
-            highlightthickness=1,
-            bd=0,
-            padx=6,
-            pady=6,
-        )
+        # Subtle horizontal divider between Tools and Style/Actions
+        tk.Frame(self.dock_frame, bg=HUD_BORDER, height=1).pack(fill="x", pady=(0, 8))
+
+        # ── Row 2: Style Controls + Color Swatches + Primary Actions ──────
+        row2 = tk.Frame(self.dock_frame, bg=HUD_PANEL)
+        row2.pack(fill="x")
+
+        self.style_frame = tk.Frame(row2, bg=HUD_PANEL)
+        self.style_frame.pack(side="left")
 
         size_frame = tk.Frame(self.style_frame, bg=HUD_PANEL)
-        size_frame.pack(side="left", padx=(0, 6))
+        size_frame.pack(side="left", padx=(0, 8))
 
         self.size_down_button = self._make_compact_control_button(
             size_frame,
@@ -321,12 +333,13 @@ class ScreenshotOverlay(tk.Toplevel):
 
         self.size_value_label = tk.Label(
             size_frame,
-            text="Size 6 px",
+            text="5 px",
             bg=HUD_SURFACE,
             fg=HUD_TEXT,
-            font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=5,
+            font=("Segoe UI", 10, "bold"),
+            padx=10,
+            pady=6,
+            width=8,
         )
         self.size_value_label.pack(side="left", padx=(0, 3))
 
@@ -337,105 +350,134 @@ class ScreenshotOverlay(tk.Toplevel):
         )
         self.size_up_button.pack(side="left")
 
-        color_button = self._make_toolbar_button(
+        self._make_toolbar_button(
             self.style_frame,
             ACTION_SPECS["color"]["icon"],
             ACTION_SPECS["color"]["label"],
             self.choose_color,
-        )
-        color_button.pack(side="left", padx=(0, 4))
-
-        copy_button = self._make_toolbar_button(
-            self.style_frame,
-            ACTION_SPECS["copy"]["icon"],
-            ACTION_SPECS["copy"]["label"],
-            self.copy_selection_to_clipboard,
-        )
-        copy_button.pack(side="left", padx=(0, 8))
+            width=6,
+        ).pack(side="left", padx=(0, 6))
 
         color_row = tk.Frame(self.style_frame, bg=HUD_PANEL)
-        color_row.pack(side="left")
+        color_row.pack(side="left", padx=(0, 8))
 
         for index, color in enumerate(QUICK_COLORS):
             swatch = tk.Button(
                 color_row,
                 bg=color,
                 activebackground=color,
-                width=2,
-                height=1,
+                width=3,
+                height=2,
                 relief="flat",
                 bd=0,
                 cursor="hand2",
                 highlightthickness=2,
                 command=lambda value=color: self.set_color(value),
             )
-            swatch.grid(row=0, column=index, padx=2, pady=0)
+            swatch.grid(row=0, column=index, padx=3, pady=0)
             self.color_swatches.append((color, swatch))
 
-        self.action_frame = tk.Frame(
-            self.canvas,
-            bg=HUD_PANEL,
-            highlightbackground=HUD_BORDER,
-            highlightthickness=1,
-            bd=0,
-            padx=4,
-            pady=4,
-        )
+        # Subtle vertical divider between Style and Actions
+        tk.Frame(row2, bg=HUD_BORDER, width=1).pack(side="left", fill="y", padx=(4, 8), pady=2)
+
+        self.action_frame = tk.Frame(row2, bg=HUD_PANEL)
+        self.action_frame.pack(side="right")
 
         self._make_toolbar_button(
             self.action_frame,
             ACTION_SPECS["undo"]["icon"],
             ACTION_SPECS["undo"]["label"],
             self.undo,
-        ).pack(side="left", padx=2, pady=2)
+            width=6,
+        ).pack(side="left", padx=2)
         self._make_toolbar_button(
             self.action_frame,
             ACTION_SPECS["redo"]["icon"],
             ACTION_SPECS["redo"]["label"],
             self.redo,
-        ).pack(side="left", padx=2, pady=2)
+            width=6,
+        ).pack(side="left", padx=2)
+        self._make_toolbar_button(
+            self.action_frame,
+            ACTION_SPECS["scroll"]["icon"],
+            ACTION_SPECS["scroll"]["label"],
+            self.start_scroll_capture,
+            width=6,
+        ).pack(side="left", padx=2)
+        self._make_toolbar_button(
+            self.action_frame,
+            ACTION_SPECS["copy"]["icon"],
+            ACTION_SPECS["copy"]["label"],
+            self.copy_selection_to_clipboard,
+            width=6,
+            bg=HUD_ACTIVE,
+            fg="#ffffff",
+            active_bg=HUD_ACTIVE_HOVER,
+            active_fg="#ffffff",
+        ).pack(side="left", padx=(6, 3))
         self._make_toolbar_button(
             self.action_frame,
             ACTION_SPECS["save"]["icon"],
             ACTION_SPECS["save"]["label"],
             self.save_selection,
-        ).pack(side="left", padx=2, pady=2)
+            width=6,
+            bg="#4CAF50",
+            fg="#ffffff",
+            active_bg="#388E3C",
+            active_fg="#ffffff",
+        ).pack(side="left", padx=3)
         self._make_toolbar_button(
             self.action_frame,
             ACTION_SPECS["reset"]["icon"],
             ACTION_SPECS["reset"]["label"],
             self.reset_selection,
-        ).pack(side="left", padx=2, pady=2)
+            width=6,
+        ).pack(side="left", padx=2)
         self._make_toolbar_button(
             self.action_frame,
             ACTION_SPECS["close"]["icon"],
             ACTION_SPECS["close"]["label"],
             self.on_close,
-        ).pack(side="left", padx=2, pady=2)
+            width=6,
+            bg="#FFEBEE",
+            fg="#D32F2F",
+            active_bg="#FFCDD2",
+            active_fg="#B71C1C",
+        ).pack(side="left", padx=(3, 0))
 
-        self.tool_window = self.canvas.create_window(0, 0, anchor="nw", window=self.tool_frame, state="hidden")
-        self.style_window = self.canvas.create_window(0, 0, anchor="nw", window=self.style_frame, state="hidden")
-        self.action_window = self.canvas.create_window(0, 0, anchor="nw", window=self.action_frame, state="hidden")
+        self.dock_window = self.canvas.create_window(0, 0, anchor="nw", window=self.dock_frame, state="hidden")
         self._refresh_toolbar_state()
 
-    def _make_toolbar_button(self, parent, icon, label, command):
+    def _make_toolbar_button(
+        self,
+        parent,
+        icon,
+        label,
+        command,
+        *,
+        width=7,
+        bg=None,
+        fg=None,
+        active_bg=None,
+        active_fg=None,
+    ):
         return tk.Button(
             parent,
             text=f"{icon}\n{label}",
             command=command,
-            bg=HUD_PANEL,
-            fg=HUD_TEXT,
-            activebackground=HUD_SURFACE,
-            activeforeground=HUD_TEXT,
+            bg=bg or HUD_PANEL,
+            fg=fg or HUD_TEXT,
+            activebackground=active_bg or HUD_SURFACE,
+            activeforeground=active_fg or HUD_TEXT,
             relief="flat",
             bd=0,
             cursor="hand2",
-            padx=4,
-            pady=3,
-            width=7,
+            padx=6,
+            pady=5,
+            width=width,
             height=2,
             justify="center",
-            font=("Segoe UI Symbol", 8, "bold"),
+            font=("Segoe UI Symbol", 10, "bold"),
             highlightthickness=0,
             takefocus=0,
         )
@@ -452,12 +494,12 @@ class ScreenshotOverlay(tk.Toplevel):
             relief="flat",
             bd=0,
             cursor="hand2",
-            padx=6,
-            pady=4,
-            width=2,
+            padx=8,
+            pady=5,
+            width=3,
             height=1,
             justify="center",
-            font=("Segoe UI Symbol", 10, "bold"),
+            font=("Segoe UI Symbol", 12, "bold"),
             highlightthickness=0,
             takefocus=0,
         )
@@ -508,48 +550,45 @@ class ScreenshotOverlay(tk.Toplevel):
         return (max(x0, min(point[0], x1)), max(y0, min(point[1], y1)))
 
     def _hide_toolbar(self):
-        for window in (self.tool_window, self.style_window, self.action_window):
-            if window is not None:
-                self.canvas.itemconfigure(window, state="hidden")
+        if self.dock_window is not None:
+            self.canvas.itemconfigure(self.dock_window, state="hidden")
 
     def _show_toolbar(self):
         self._refresh_toolbar_state()
-        for window in (self.tool_window, self.style_window, self.action_window):
-            if window is not None:
-                self.canvas.itemconfigure(window, state="normal")
+        if self.dock_window is not None:
+            self.canvas.itemconfigure(self.dock_window, state="normal")
+            self.canvas.tag_raise(self.dock_window)
         self._position_toolbar()
 
     def _position_toolbar(self):
-        if self.selection_box is None:
+        """Smartly dock the unified toolbar centered below, above, or inside the selection."""
+        if self.selection_box is None or self.dock_window is None or self.dock_frame is None:
             self._hide_toolbar()
             return
 
         self.update_idletasks()
-        tool_width = self.tool_frame.winfo_reqwidth()
-        tool_height = self.tool_frame.winfo_reqheight()
-        style_width = self.style_frame.winfo_reqwidth()
-        style_height = self.style_frame.winfo_reqheight()
-        action_width = self.action_frame.winfo_reqwidth()
-        action_height = self.action_frame.winfo_reqheight()
+        dock_w = self.dock_frame.winfo_reqwidth()
+        dock_h = self.dock_frame.winfo_reqheight()
         x0, y0, x1, y1 = self.selection_box
+        margin = 10
 
-        tool_x = x1 + 10
-        if tool_x + tool_width > self.screen_width - 8:
-            tool_x = x0 - tool_width - 10
-        tool_x = max(8, tool_x)
-        tool_y = min(max(y0, 8), self.screen_height - tool_height - 8)
+        # Horizontally center on the selection, cleanly clamped inside the screen
+        center_x = (x0 + x1) // 2
+        dock_x = max(margin, min(center_x - (dock_w // 2), self.screen_width - dock_w - margin))
 
-        bottom_y = y1 + 10
-        if bottom_y + max(style_height, action_height) > self.screen_height - 8:
-            bottom_y = y0 - max(style_height, action_height) - 10
-        bottom_y = max(8, bottom_y)
+        # Vertical smart placement:
+        # 1) Below selection (default)
+        # 2) Above selection (with clearance above the W x H dimension badge)
+        # 3) Inside bottom-center of selection (for fullscreen or tall selections)
+        if y1 + margin + dock_h <= self.screen_height - margin:
+            dock_y = y1 + margin
+        elif y0 - dock_h - 28 >= margin:
+            dock_y = y0 - dock_h - 28
+        else:
+            dock_y = max(margin, min(y1 - dock_h - margin, self.screen_height - dock_h - margin))
 
-        style_x = max(8, min(x0, self.screen_width - style_width - 8))
-        action_x = max(8, min(x1 - action_width, self.screen_width - action_width - 8))
-
-        self.canvas.coords(self.tool_window, tool_x, tool_y)
-        self.canvas.coords(self.style_window, style_x, bottom_y)
-        self.canvas.coords(self.action_window, action_x, bottom_y)
+        self.canvas.coords(self.dock_window, dock_x, dock_y)
+        self.canvas.tag_raise(self.dock_window)
 
     def select_tool(self, tool_name):
         if tool_name not in TOOL_SPECS:
@@ -1653,6 +1692,232 @@ class ScreenshotOverlay(tk.Toplevel):
         self.actions.append(self.redo_stack.pop())
         self._redraw_selection_image()
 
+    def start_scroll_capture(self):
+        """Capture a long scrolling screenshot of the selected region."""
+        self._commit_text_editor()
+        if self.selection_box is None:
+            dialog_parent = self.parent_window if self.parent_window and self.parent_window.winfo_exists() else self
+            messagebox.showinfo("YScreenshot", "Select a scrollable area first.", parent=dialog_parent)
+            return
+
+        x0, y0, x1, y1 = self.selection_box
+        abs_x0 = int(self.virtual_x + x0)
+        abs_y0 = int(self.virtual_y + y0)
+        abs_x1 = int(self.virtual_x + x1)
+        abs_y1 = int(self.virtual_y + y1)
+        bbox = (abs_x0, abs_y0, abs_x1, abs_y1)
+        center_x = (abs_x0 + abs_x1) // 2
+        center_y = (abs_y0 + abs_y1) // 2
+
+        # Hide the overlay so we capture the live scrollable page underneath
+        self._hide_toolbar()
+        self.withdraw()
+        self.update_idletasks()
+
+        # Floating mini stop pill (excluded from capture + NOACTIVATE so it never steals focus)
+        hud = tk.Toplevel(self)
+        hud.overrideredirect(True)
+        hud.attributes("-topmost", True)
+        hud.configure(bg=HUD_ACTIVE)
+        hud.geometry(f"+{max(12, abs_x1 - 260)}+{max(12, abs_y0 - 44)}")
+        try:
+            set_widget_capture_exclusion(hud, True)
+            if sys.platform.startswith("win"):
+                hud.update_idletasks()
+                hwnd_hud = ctypes.windll.user32.GetParent(hud.winfo_id()) or hud.winfo_id()
+                GWL_EXSTYLE = -20
+                WS_EX_NOACTIVATE = 0x08000000
+                ex = ctypes.windll.user32.GetWindowLongW(hwnd_hud, GWL_EXSTYLE)
+                ctypes.windll.user32.SetWindowLongW(hwnd_hud, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE)
+        except Exception:
+            pass
+
+        stop_flag = {"stopped": False}
+        hud_var = tk.StringVar(value="Scrolling capture… 0 frames")
+        inner = tk.Frame(hud, bg=HUD_ACTIVE, padx=10, pady=6)
+        inner.pack()
+        tk.Label(inner, textvariable=hud_var, bg=HUD_ACTIVE, fg="#ffffff", font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 10))
+        tk.Button(
+            inner,
+            text="Stop",
+            command=lambda: stop_flag.__setitem__("stopped", True),
+            bg="#F44336",
+            fg="#ffffff",
+            activebackground="#D32F2F",
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=2,
+            font=("Segoe UI", 8, "bold"),
+            cursor="hand2",
+        ).pack(side="left")
+        hud.bind("<Escape>", lambda _e: stop_flag.__setitem__("stopped", True))
+        hud.update()
+
+        frames: list[Image.Image] = []
+        max_frames = 25
+        same_streak = {"count": 0}
+        use_postmessage_fallback = {"enabled": False}
+        use_pagedown_fallback = {"enabled": False}
+
+        def _grab_region() -> Image.Image:
+            if sys.platform.startswith("win"):
+                return ImageGrab.grab(bbox=bbox, all_screens=True).convert("RGB")
+            return ImageGrab.grab(bbox=bbox).convert("RGB")
+
+        def _focus_target_under_selection():
+            if not sys.platform.startswith("win"):
+                return
+            try:
+                from ctypes import wintypes
+
+                user32 = ctypes.windll.user32
+                pt = wintypes.POINT(center_x, center_y)
+                target_hwnd = user32.WindowFromPoint(pt)
+                if target_hwnd:
+                    root_hwnd = user32.GetAncestor(target_hwnd, 2) or target_hwnd  # GA_ROOT = 2
+                    user32.SetForegroundWindow(root_hwnd)
+                user32.SetCursorPos(center_x, center_y)
+            except Exception:
+                pass
+
+        def _send_win32_scroll(notches: int = 4, send_pagedown: bool = False):
+            if not sys.platform.startswith("win"):
+                return
+            try:
+                from ctypes import wintypes
+
+                ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+
+                class MOUSEINPUT(ctypes.Structure):
+                    _fields_ = [
+                        ("dx", wintypes.LONG),
+                        ("dy", wintypes.LONG),
+                        ("mouseData", wintypes.DWORD),
+                        ("dwFlags", wintypes.DWORD),
+                        ("time", wintypes.DWORD),
+                        ("dwExtraInfo", ULONG_PTR),
+                    ]
+
+                class KEYBDINPUT(ctypes.Structure):
+                    _fields_ = [
+                        ("wVk", wintypes.WORD),
+                        ("wScan", wintypes.WORD),
+                        ("dwFlags", wintypes.DWORD),
+                        ("time", wintypes.DWORD),
+                        ("dwExtraInfo", ULONG_PTR),
+                    ]
+
+                class HARDWAREINPUT(ctypes.Structure):
+                    _fields_ = [
+                        ("uMsg", wintypes.DWORD),
+                        ("wParamL", wintypes.WORD),
+                        ("wParamH", wintypes.WORD),
+                    ]
+
+                class INPUT_UNION(ctypes.Union):
+                    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+                class INPUT(ctypes.Structure):
+                    _fields_ = [("type", wintypes.DWORD), ("union", INPUT_UNION)]
+
+                user32 = ctypes.windll.user32
+                user32.SetCursorPos(center_x, center_y)
+
+                if send_pagedown:
+                    VK_NEXT = 0x22
+                    KEYEVENTF_KEYUP = 0x0002
+                    down = INPUT(type=1, union=INPUT_UNION(ki=KEYBDINPUT(wVk=VK_NEXT, wScan=0, dwFlags=0, time=0, dwExtraInfo=0)))
+                    up = INPUT(type=1, union=INPUT_UNION(ki=KEYBDINPUT(wVk=VK_NEXT, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)))
+                    arr = (INPUT * 2)(down, up)
+                    user32.SendInput(2, arr, ctypes.sizeof(INPUT))
+                    return
+
+                MOUSEEVENTF_WHEEL = 0x0800
+                wheel_delta = ctypes.c_uint32(-120).value  # 1 notch down as unsigned DWORD
+                for _ in range(notches):
+                    inp = INPUT(
+                        type=0,
+                        union=INPUT_UNION(
+                            mi=MOUSEINPUT(
+                                dx=0,
+                                dy=0,
+                                mouseData=wheel_delta,
+                                dwFlags=MOUSEEVENTF_WHEEL,
+                                time=0,
+                                dwExtraInfo=0,
+                            )
+                        ),
+                    )
+                    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+                    time.sleep(0.025)
+            except Exception:
+                pass
+
+        def _finish():
+            try:
+                hud.destroy()
+            except Exception:
+                pass
+            stitched = stitch_scrolling_frames(frames) if frames else self._render_selection_crop().convert("RGB")
+            parent_win = self.parent_window
+            self.on_close()
+            _open_scrolling_preview(stitched, len(frames), parent=parent_win)
+
+        def _step():
+            if stop_flag["stopped"] or len(frames) >= max_frames:
+                _finish()
+                return
+            try:
+                frame = _grab_region()
+            except Exception:
+                _finish()
+                return
+
+            if frames:
+                diff = ImageChops.difference(frames[-1], frame)
+                mean_err = sum(ImageStat.Stat(diff).mean) / 3.0
+                if mean_err < 1.2:
+                    same_streak["count"] += 1
+                    # Escalate fallback chain: SendInput -> PostMessageW(WM_MOUSEWHEEL) -> PageDown
+                    if same_streak["count"] == 1 and not use_postmessage_fallback["enabled"]:
+                        use_postmessage_fallback["enabled"] = True
+                        _win32_send_wheel(center_x, center_y, -480, use_postmessage=True)
+                        self.after(340, _step)
+                        return
+                    if same_streak["count"] == 2 and not use_pagedown_fallback["enabled"]:
+                        use_pagedown_fallback["enabled"] = True
+                        _focus_target_under_selection()
+                        _send_win32_scroll(send_pagedown=True)
+                        self.after(380, _step)
+                        return
+                    if same_streak["count"] >= 3:
+                        _finish()
+                        return
+                else:
+                    same_streak["count"] = 0
+                    frames.append(frame)
+            else:
+                frames.append(frame)
+
+            hud_var.set(f"Scrolling capture… {len(frames)} frame(s)")
+            hud.update_idletasks()
+            if use_pagedown_fallback["enabled"]:
+                _send_win32_scroll(send_pagedown=True)
+            elif use_postmessage_fallback["enabled"]:
+                _win32_send_wheel(center_x, center_y, -480, use_postmessage=True)
+            else:
+                _send_win32_scroll(notches=4, send_pagedown=False)
+            self.after(360, _step)
+
+        # Bring the underlying scrollable window to foreground and begin scrolling
+        _focus_target_under_selection()
+        self.after(220, _step)
+
+    def _get_export_image(self):
+        return self._render_selection_crop()
+
     def save_selection(self):
         self._commit_text_editor()
         if self.selection_box is None:
@@ -1685,11 +1950,12 @@ class ScreenshotOverlay(tk.Toplevel):
             return
 
         try:
-            output = self._render_selection_crop()
+            output = self._get_export_image()
             suffix = Path(file_path).suffix.lower()
             if suffix in {".jpg", ".jpeg"}:
                 output = output.convert("RGB")
             output.save(file_path)
+            self.on_close()
         except Exception as exc:
             messagebox.showerror("Save Error", f"Could not save the screenshot:\n{exc}", parent=dialog_parent)
 
@@ -1703,7 +1969,7 @@ class ScreenshotOverlay(tk.Toplevel):
         dialog_parent = self.parent_window if self.parent_window and self.parent_window.winfo_exists() else self
 
         try:
-            image = self._render_selection_crop()
+            image = self._get_export_image()
             if sys.platform.startswith("win") and win32clipboard is not None:
                 output = io.BytesIO()
                 image.convert("RGB").save(output, "BMP")
@@ -1716,10 +1982,12 @@ class ScreenshotOverlay(tk.Toplevel):
                     win32clipboard.SetClipboardData(win32clipboard.CF_DIB, data)
                 finally:
                     win32clipboard.CloseClipboard()
+                self.on_close()
                 return
 
             if sys.platform.startswith("linux"):
                 copy_image_to_linux_clipboard(image)
+                self.on_close()
                 return
 
             messagebox.showinfo("YScreenshot", "Clipboard image copy is currently available on Windows and Linux only.", parent=dialog_parent)
@@ -1743,6 +2011,7 @@ class ScreenshotOverlay(tk.Toplevel):
                             win.state("zoomed")
                         except Exception:
                             pass
+                    force_window_repaint(win)
             except Exception:
                 pass
         self._hidden_app_windows = []
@@ -1759,6 +2028,293 @@ class ScreenshotOverlay(tk.Toplevel):
                 screenshot_window = None
             if self._standalone_root is not None:
                 cleanup_hidden_root(self._standalone_root)
+
+
+def _win32_send_wheel(abs_x: int, abs_y: int, delta: int, *, use_postmessage: bool = False) -> bool:
+    """Forward a mouse-wheel scroll (delta > 0 up, delta < 0 down) to the real window at (abs_x, abs_y)."""
+    if not sys.platform.startswith("win") or delta == 0:
+        return False
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        pt = wintypes.POINT(int(abs_x), int(abs_y))
+        target_hwnd = user32.WindowFromPoint(pt)
+
+        if use_postmessage:
+            if not target_hwnd:
+                return False
+            WM_MOUSEWHEEL = 0x020A
+            clamped = max(-1200, min(1200, int(delta)))
+            wparam = ((ctypes.c_int16(clamped).value & 0xFFFF) << 16)
+            lparam = ((int(abs_y) & 0xFFFF) << 16) | (int(abs_x) & 0xFFFF)
+            user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            user32.PostMessageW.restype = wintypes.BOOL
+            return bool(user32.PostMessageW(target_hwnd, WM_MOUSEWHEEL, wparam, lparam))
+
+        if target_hwnd:
+            root_hwnd = user32.GetAncestor(target_hwnd, 2) or target_hwnd
+            user32.SetForegroundWindow(root_hwnd)
+        user32.SetCursorPos(int(abs_x), int(abs_y))
+
+        ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", wintypes.LONG),
+                ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ULONG_PTR),
+            ]
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", wintypes.WORD),
+                ("wScan", wintypes.WORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ULONG_PTR),
+            ]
+
+        class HARDWAREINPUT(ctypes.Structure):
+            _fields_ = [
+                ("uMsg", wintypes.DWORD),
+                ("wParamL", wintypes.WORD),
+                ("wParamH", wintypes.WORD),
+            ]
+
+        class INPUT_UNION(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("union", INPUT_UNION)]
+
+        MOUSEEVENTF_WHEEL = 0x0800
+        step_sign = 1 if delta > 0 else -1
+        notches = max(1, min(8, abs(int(delta)) // 120 or 1))
+        wheel_word = ctypes.c_uint32(step_sign * 120).value
+        total_sent = 0
+        for _ in range(notches):
+            inp = INPUT(
+                type=0,
+                union=INPUT_UNION(
+                    mi=MOUSEINPUT(0, 0, wheel_word, MOUSEEVENTF_WHEEL, 0, 0)
+                ),
+            )
+            total_sent += int(user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)))
+            if notches > 1:
+                time.sleep(0.015)
+        return total_sent > 0
+    except Exception:
+        return False
+
+
+def stitch_scrolling_frames(frames: list[Image.Image], max_height: int = 16000) -> Image.Image:
+    """Stitch sequential vertical scroll frames by matching overlapping content bands."""
+    if not frames:
+        raise ValueError("No frames to stitch.")
+    if len(frames) == 1:
+        return frames[0].convert("RGB")
+
+    rgb_frames = [f.convert("RGB") for f in frames]
+    w, h = rgb_frames[0].size
+    if h < 40 or w < 20:
+        return rgb_frames[0]
+
+    # Crop inner horizontal slice (excluding scrollbars) & downscale width for fast matching
+    mx = max(4, int(w * 0.08))
+    match_w = max(40, min(160, w - 2 * mx))
+
+    def _to_strip(img: Image.Image) -> Image.Image:
+        cropped = img.crop((mx, 0, w - mx, h)).convert("L")
+        return cropped.resize((match_w, h), Image.Resampling.BILINEAR)
+
+    strips = [_to_strip(f) for f in rgb_frames]
+
+    # Reference band near bottom of prev frame (leaving small footer margin)
+    footer_margin = max(6, int(h * 0.06))
+    header_margin = max(6, int(h * 0.14))
+    band_h = max(16, min(48, int(h * 0.18)))
+    ref_y0 = max(header_margin, h - footer_margin - band_h)
+    ref_y1 = ref_y0 + band_h
+
+    segments: list[tuple[Image.Image, int, int]] = [(rgb_frames[0], 0, ref_y1)]
+    total_h = ref_y1
+
+    for idx in range(1, len(rgb_frames)):
+        if total_h >= max_height:
+            break
+        prev_s = strips[idx - 1]
+        curr_s = strips[idx]
+        ref_band = prev_s.crop((0, ref_y0, match_w, ref_y1))
+
+        # Coarse search (step 4 px) for where ref_band moved UP in curr_s
+        max_search_y = ref_y0 - 4
+        if max_search_y <= header_margin:
+            continue
+
+        best_y = None
+        best_err = 999.0
+        for y in range(header_margin, max_search_y, 4):
+            cand = curr_s.crop((0, y, match_w, y + band_h))
+            err = ImageStat.Stat(ImageChops.difference(ref_band, cand)).mean[0]
+            if err < best_err:
+                best_err = err
+                best_y = y
+
+        # Fine search (+/- 4 px) around best coarse match
+        if best_y is not None:
+            lo = max(0, best_y - 4)
+            hi = min(max_search_y, best_y + 4)
+            for y in range(lo, hi + 1):
+                cand = curr_s.crop((0, y, match_w, y + band_h))
+                err = ImageStat.Stat(ImageChops.difference(ref_band, cand)).mean[0]
+                if err < best_err:
+                    best_err = err
+                    best_y = y
+
+        if best_y is not None and best_err < 16.0:
+            # Append newly scrolled content right below the matched band
+            new_start = best_y + band_h
+            new_end = ref_y1 if idx < len(rgb_frames) - 1 else h
+            if new_end > new_start:
+                add_h = min(new_end - new_start, max_height - total_h)
+                segments.append((rgb_frames[idx], new_start, new_start + add_h))
+                total_h += add_h
+        else:
+            # No clean overlap match — append bottom 40% conservatively on last/fallback frame
+            fallback_start = int(h * 0.60)
+            add_h = min(h - fallback_start, max_height - total_h)
+            if add_h > 0:
+                segments.append((rgb_frames[idx], fallback_start, fallback_start + add_h))
+                total_h += add_h
+
+    # Ensure final frame's bottom footer is included if not already appended
+    if len(segments) == 1:
+        return rgb_frames[0]
+
+    result = Image.new("RGB", (w, total_h), (255, 255, 255))
+    cursor_y = 0
+    for img, sy0, sy1 in segments:
+        piece = img.crop((0, sy0, w, sy1))
+        result.paste(piece, (0, cursor_y))
+        cursor_y += (sy1 - sy0)
+    return result
+
+
+def _open_scrolling_preview(stitched_image: Image.Image, frame_count: int, parent=None):
+    """Open a clean Material-themed scrollable preview window to copy or save the long screenshot."""
+    win = tk.Tk() if parent is None else tk.Toplevel(parent)
+    win.title(f"Long Screenshot — {stitched_image.width} × {stitched_image.height}")
+    win.configure(bg=HUD_BG)
+    win.geometry("820x680")
+    win.minsize(560, 440)
+    apply_window_icon(win, app_id="needyamin.media_downloader")
+
+    header = tk.Frame(win, bg=HUD_SURFACE, highlightthickness=1, highlightbackground=HUD_BORDER, padx=14, pady=10)
+    header.pack(fill="x")
+
+    tk.Label(
+        header,
+        text=f"Long Screenshot ({stitched_image.width} × {stitched_image.height} px • {frame_count} frames)",
+        font=("Segoe UI", 10, "bold"),
+        bg=HUD_SURFACE,
+        fg=HUD_TEXT,
+    ).pack(side="left")
+
+    def _copy_stitched():
+        try:
+            if sys.platform.startswith("win") and win32clipboard is not None:
+                out = io.BytesIO()
+                stitched_image.convert("RGB").save(out, "BMP")
+                data = out.getvalue()[14:]
+                out.close()
+                win32clipboard.OpenClipboard()
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardData(win32clipboard.CF_DIB, data)
+                finally:
+                    win32clipboard.CloseClipboard()
+                copy_btn.configure(text="Copied!")
+                win.after(1400, lambda: copy_btn.configure(text="Copy Image") if win.winfo_exists() else None)
+            elif sys.platform.startswith("linux"):
+                copy_image_to_linux_clipboard(stitched_image)
+        except Exception as exc:
+            messagebox.showerror("Copy Error", f"Could not copy image:\n{exc}", parent=win)
+
+    def _save_stitched():
+        ts = time.strftime("%Y%m%d-%H%M%S")
+        path = filedialog.asksaveasfilename(
+            parent=win,
+            title="Save Long Screenshot",
+            defaultextension=".png",
+            initialfile=f"long-screenshot-{ts}.png",
+            filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg;*.jpeg"), ("WebP", "*.webp")],
+        )
+        if not path:
+            return
+        try:
+            out_img = stitched_image.convert("RGB") if Path(path).suffix.lower() in {".jpg", ".jpeg"} else stitched_image
+            out_img.save(path)
+        except Exception as exc:
+            messagebox.showerror("Save Error", f"Could not save screenshot:\n{exc}", parent=win)
+
+    tk.Button(
+        header,
+        text="Save PNG...",
+        command=_save_stitched,
+        bg=HUD_ACTIVE,
+        fg="#ffffff",
+        activebackground=HUD_ACTIVE_HOVER,
+        activeforeground="#ffffff",
+        relief="flat",
+        bd=0,
+        padx=14,
+        pady=5,
+        font=("Segoe UI", 9, "bold"),
+        cursor="hand2",
+    ).pack(side="right")
+
+    copy_btn = tk.Button(
+        header,
+        text="Copy Image",
+        command=_copy_stitched,
+        bg="#ffffff",
+        fg=HUD_TEXT,
+        activebackground=HUD_BORDER,
+        relief="flat",
+        bd=0,
+        highlightthickness=1,
+        highlightbackground=HUD_BORDER,
+        padx=12,
+        pady=5,
+        font=("Segoe UI", 9),
+        cursor="hand2",
+    )
+    copy_btn.pack(side="right", padx=(0, 8))
+
+    body = tk.Frame(win, bg="#ECEFF1")
+    body.pack(fill="both", expand=True)
+
+    canvas = tk.Canvas(body, bg="#ECEFF1", highlightthickness=0)
+    vsb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
+    hsb = ttk.Scrollbar(body, orient="horizontal", command=canvas.xview)
+    canvas.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+    vsb.pack(side="right", fill="y")
+    hsb.pack(side="bottom", fill="x")
+    canvas.pack(side="left", fill="both", expand=True)
+
+    photo = ImageTk.PhotoImage(stitched_image, master=win)
+    win._stitched_photo = photo
+    canvas.create_image(12, 12, anchor="nw", image=photo)
+    canvas.configure(scrollregion=(0, 0, stitched_image.width + 24, stitched_image.height + 24))
+    canvas.bind("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
+
+    win.lift()
+    win.focus_force()
+    return win
 
 
 def open_screenshot_studio(parent=None):

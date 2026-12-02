@@ -24,6 +24,7 @@ if str(_SRC_DIR) not in sys.path:
 from desktop_tools.app.app_windowing import cleanup_hidden_root, create_hidden_root
 from desktop_tools.app.config.runtime_flags import SCREENSHOT_DIM_ALPHA
 from desktop_tools.shared.capture_privacy import (
+    force_window_repaint,
     set_app_windows_capture_exclusion,
     set_widget_capture_exclusion,
 )
@@ -324,6 +325,7 @@ class ScreenOcrOverlay(tk.Toplevel):
                             win.state("zoomed")
                         except Exception:
                             pass
+                    force_window_repaint(win)
             except Exception:
                 pass
         self._hidden_app_windows = []

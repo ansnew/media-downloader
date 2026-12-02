@@ -36,6 +36,7 @@ from desktop_tools.shared.dependency_progress import DependencyProgressPanel
 from desktop_tools.shared.ffmpeg import update_managed_ffmpeg_if_needed
 from desktop_tools.shared.capture_support import capture_desktop_snapshot, get_linux_display_name, is_linux_wayland, is_linux_x11
 from desktop_tools.shared.capture_privacy import (
+    force_window_repaint,
     set_app_windows_capture_exclusion,
     set_widget_capture_exclusion,
 )
@@ -437,6 +438,7 @@ class YScreenRecorderOverlay(tk.Toplevel):
                             win.state("zoomed")
                         except Exception:
                             pass
+                    force_window_repaint(win)
             except Exception:
                 pass
         self._hidden_app_windows = []

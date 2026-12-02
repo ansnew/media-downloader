@@ -15,7 +15,7 @@ DEFAULT_APP_FLAGS = {
     "ui_queue_poll_ms": 150,
     "clipboard_poll_ms_active": 1200,
     "clipboard_poll_ms_background": 2500,
-    "clipboard_recent_limit": 10,
+    "clipboard_recent_limit": 1,
     "progress_log_min_interval_ms": 1500,
     "progress_ui_min_interval_ms": 250,
     "max_log_lines": 400,
@@ -28,11 +28,12 @@ DEFAULT_APP_FLAGS = {
         "screenshot": "Ctrl+Shift+Y",
         "screen_recorder": "Ctrl+Shift+R",
         "anika": "Ctrl+Shift+A",
+        "lingolearn": "Ctrl+Shift+L",
         "record_pause": "Ctrl+Shift+P",
         "record_finish": "Ctrl+Shift+S",
     },
     "versions": {
-        "media_downloader": "4.1.5",
+        "media_downloader": "4.2.0",
     },
     "paths": {
         "download_root_dirname": "AnsNewTech Downloads",
@@ -184,9 +185,10 @@ HOTKEY_ANIKA = get_hotkey_combo(
     "anika",
     get_hotkey_combo(APP_FLAGS, "yfun", "Ctrl+Shift+A"),
 )
+HOTKEY_LINGOLEARN = get_hotkey_combo(APP_FLAGS, "lingolearn", "Ctrl+Shift+L")
 HOTKEY_RECORD_PAUSE = get_hotkey_combo(APP_FLAGS, "record_pause", "Ctrl+Shift+P")
 HOTKEY_RECORD_FINISH = get_hotkey_combo(APP_FLAGS, "record_finish", "Ctrl+Shift+S")
-APP_VERSION_MAIN = get_version_setting("media_downloader", "4.1.5")
+APP_VERSION_MAIN = get_version_setting("media_downloader", "4.2.0")
 DOWNLOAD_ROOT_DIRNAME = get_path_setting("download_root_dirname", "AnsNewTech Downloads")
 SCREEN_RECORDER_OUTPUT_DIRNAME = get_path_setting("screen_recorder_output_dirname", "YScreenRecorder")
 SCREENSHOT_DIM_ALPHA = float(get_ui_setting("screenshot_dim_alpha", 0.42))

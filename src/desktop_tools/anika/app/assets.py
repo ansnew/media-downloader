@@ -72,15 +72,23 @@ class AssetManager:
             elif os.environ.get("ANIKA_DEBUG", "").strip().lower() in ("1", "true", "yes"):
                 print(f"Warning: Asset file not found: {path}")
 
-    def get_image(self, key, scale=0.8, flip_horizontal=False, squash_x=1.0, squash_y=1.0):
-        # Round squash to 1 decimal place to prevent cache bloat
-        sx = round(squash_x, 1)
-        sy = round(squash_y, 1)
-        
-        # Cache key based on state, scale, direction, and squash
-        cache_key = (key, scale, flip_horizontal, sx, sy)
+    def get_image(self, key, scale=0.8, flip_horizontal=False, squash_x=1.0, squash_y=1.0, angle=0.0):
+        # Quantize squash (0.04 steps) and rotation angle (1.5 deg steps) to stay smooth while keeping cache small
+        sx = round(float(squash_x) * 25) / 25
+        sy = round(float(squash_y) * 25) / 25
+        clamped_angle = max(-15.0, min(15.0, float(angle)))
+        q_angle = round(clamped_angle / 1.5) * 1.5
+        if abs(q_angle) < 0.75:
+            q_angle = 0.0
+
+        # Cache key based on state, scale, direction, squash, and tilt angle
+        cache_key = (key, scale, flip_horizontal, sx, sy, q_angle)
         if cache_key in self.tk_images:
             return self.tk_images[cache_key]
+
+        # Cap cache size so long sessions with varied angles/squashes stay lightweight
+        if len(self.tk_images) > 480:
+            self.tk_images.clear()
 
         # Load raw image
         raw_img = self.raw_images.get(key)
@@ -95,18 +103,31 @@ class AssetManager:
         # We preserve aspect ratio
         w, h = raw_img.size
         aspect = w / h
-        
+
         base_height = BASE_SPRITE_HEIGHT
         target_height = int(base_height * scale * sy)
         target_width = int(base_height * scale * aspect * sx)
-        
+
         # Avoid zero dimensions
         target_width = max(10, target_width)
         target_height = max(10, target_height)
 
         # Scale image
         scaled_img = raw_img.resize((target_width, target_height), Image.Resampling.LANCZOS)
-        
+
+        # Flip when facing right (sprites face left in source art)
+        if flip_horizontal:
+            scaled_img = scaled_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+
+        # Apply subtle lean/sway rotation before alpha thresholding
+        if q_angle != 0.0:
+            scaled_img = scaled_img.rotate(
+                q_angle,
+                resample=Image.Resampling.BICUBIC,
+                expand=True,
+                fillcolor=(0, 0, 0, 0),
+            )
+
         # Threshold the alpha channel to 1-bit (0 or 255) to prevent semi-transparency.
         # This is critical in Tkinter on Windows because any pixel with alpha 1-254
         # is blended with the window trans_color, causing dark/noisy edge halos.
@@ -115,15 +136,11 @@ class AssetManager:
             # Threshold at 128: alpha >= 128 becomes 255, < 128 becomes 0
             a = a.point(lambda p: 255 if p >= 128 else 0)
             scaled_img = Image.merge("RGBA", (r, g, b, a))
-            
-        # Flip when facing right (sprites face left in source art)
-        if flip_horizontal:
-            scaled_img = scaled_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
         # Convert to Tkinter PhotoImage
         tk_img = ImageTk.PhotoImage(scaled_img)
         self.tk_images[cache_key] = tk_img
-        
+
         return tk_img
 
     def frame_count(self, prefix):

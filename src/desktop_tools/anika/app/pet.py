@@ -156,6 +156,8 @@ class DesktopPet(tk.Tk):
 
         # Animation parameters
         self.anim_time = 0.0
+        self.walk_phase = 0.0
+        self._last_walk_step_idx = -1
         self.bobbing_height = 0.0
         self.tilt_angle = 0.0
         self.canvas_img_id = None
@@ -1811,6 +1813,11 @@ class DesktopPet(tk.Tk):
 
         # ─ State-specific particle spawning ─
         self.anim_time += 0.05
+        if self.state in ("chase", "roam") and abs(self.vy) <= abs(self.vx) * 0.75:
+            # Distance-driven stride phase so footsteps lock to pixels traveled
+            self.walk_phase += max(0.18, abs(self.vx) * 0.11)
+        else:
+            self._last_walk_step_idx = -1
 
         if self.state == "sleeping":
             if random.random() < 0.03:
@@ -2030,14 +2037,26 @@ class DesktopPet(tk.Tk):
             if abs(self.vy) > abs(self.vx) * 0.75:
                 img_key = "broom"
             else:
-                img_key = "walk1" if int(self.anim_time * 3.0) % 2 == 0 else "walk2"
+                walk_count = self.assets.frame_count("walk")
+                if walk_count >= 2:
+                    # Distance-driven multi-frame stride cycle (smooth ping-pong progression)
+                    seq = list(range(walk_count)) + list(range(walk_count - 2, 0, -1))
+                    step_idx = int(self.walk_phase) % len(seq)
+                    step = seq[step_idx]
+                    img_key = f"walk_{step}"
+                else:
+                    img_key = "walk1" if int(self.walk_phase * 0.8) % 2 == 0 else "walk2"
         elif self.state == "dance":
-            # Use static dance pose for the first 0.5s before the cycle starts
-            if self.anim_time < 0.5:
+            # Use static dance pose briefly, then auto-play all discovered dance_0..N frames
+            dance_count = self.assets.frame_count("dance")
+            if self.anim_time < 0.35:
                 img_key = "dance_static"
-            else:
-                step = int((self.anim_time - 0.5) * 2.0) % 4
+            elif dance_count >= 2:
+                dance_fps = 3.2 if dance_count >= 6 else 2.4
+                step = int((self.anim_time - 0.35) * dance_fps) % dance_count
                 img_key = f"dance_{step}"
+            else:
+                img_key = "dance_static"
         elif self.state == "study":
             img_key = "study"
         elif self.state == "tea":
@@ -2056,7 +2075,8 @@ class DesktopPet(tk.Tk):
                 step = int(self.anim_time * 2.5) % count
                 img_key = f"party_{step}"
             else:
-                step = int(self.anim_time * 2.0) % 4
+                dance_count = max(1, self.assets.frame_count("dance"))
+                step = int(self.anim_time * 3.0) % dance_count
                 img_key = f"dance_{step}"
         elif self.state == "magic":
             count = self.assets.frame_count("magic")
@@ -2081,28 +2101,50 @@ class DesktopPet(tk.Tk):
         elif self.state in ["drag_hidden"]:
             return  # don't render anything when hidden
 
-        flip_h = not self.facing_left
-        tk_img = self.assets.get_image(img_key, scale, flip_h, self.squash_x, self.squash_y)
-        if not tk_img:
-            return
-
-        char_w = tk_img.width()
-        char_h = tk_img.height()
-
-        # Bobbing/tilt by state
+        # Bobbing/tilt/stride dynamics by state (computed before get_image so tilt & stride squash apply)
         bob = 0.0
         tilt = 0.0
+        step_x_offset = 0.0
+        render_sx = self.squash_x
+        render_sy = self.squash_y
+
+        is_walking = self.state in ("chase", "roam") and abs(self.vy) <= abs(self.vx) * 0.75
 
         if self.state in ["idle", "study", "tea", "focus"]:
             bob = math.sin(self.anim_time) * 3 * scale
             if self.happy_time > 0:
                 tilt = math.sin(self.anim_time * 6.0) * 3
+        elif is_walking:
+            # Grounded, physical walking motion locked to distance traveled
+            speed_norm = min(1.0, abs(self.vx) / 6.0)
+            stride_rad = (self.walk_phase / 5.0) * math.pi
+            step_lift = abs(math.sin(stride_rad))  # 0 at foot plant, 1 at mid-stride peak
+            lift_delta = (step_lift - 0.5) * 2.0   # -1 at plant, +1 at mid-stride peak
+
+            # Noticeable vertical step lift on each stride
+            bob = -step_lift * (7.5 + 3.0 * speed_norm) * scale
+
+            # Stride-synced squash on foot-plant and stretch on push-off
+            render_sx = self.squash_x * (1.0 - 0.045 * lift_delta)
+            render_sy = self.squash_y * (1.0 + 0.045 * lift_delta)
+
+            # Forward lean into walk direction + rhythmic torso sway per step
+            forward_lean = (2.8 + 3.8 * speed_norm) * (1.0 if self.facing_left else -1.0)
+            step_sway = math.sin(stride_rad) * (2.6 + 1.4 * speed_norm)
+            tilt = forward_lean + step_sway
+
+            # Subtle horizontal push-off surge
+            step_x_offset = math.sin(stride_rad * 2.0) * 1.6 * scale * (-1.0 if self.facing_left else 1.0)
         elif self.state in ("chase", "roam"):
-            bob = abs(math.sin(self.anim_time * 4.0)) * 4 * scale
-            tilt = math.sin(self.anim_time * 4.0) * 4
+            # Flying chase/roam on broom
+            bob = math.sin(self.anim_time * 3.5) * 5 * scale
+            tilt = math.cos(self.anim_time * 3.5) * 5
         elif self.state == "dance":
-            bob = abs(math.sin(self.anim_time * 4.0)) * 6 * scale
-            tilt = math.sin(self.anim_time * 4.0) * 8
+            beat = math.sin(self.anim_time * 4.5)
+            bob = -abs(beat) * 8.5 * scale
+            tilt = beat * 8.5
+            render_sx = self.squash_x * (1.0 - 0.04 * abs(beat))
+            render_sy = self.squash_y * (1.0 + 0.04 * abs(beat))
         elif self.state == "broom":
             bob = math.sin(self.anim_time * 3.0) * 5 * scale
             tilt = math.cos(self.anim_time * 3.0) * 6
@@ -2129,8 +2171,30 @@ class DesktopPet(tk.Tk):
             bob = math.sin(self.anim_time * 2.5) * 3 * scale
             tilt = math.sin(self.anim_time * 2.5) * 4
 
-        cx = self.width / 2
+        flip_h = not self.facing_left
+        render_angle = tilt if is_walking else (tilt * 0.65)
+        tk_img = self.assets.get_image(img_key, scale, flip_h, render_sx, render_sy, angle=render_angle)
+        if not tk_img:
+            return
+
+        char_w = tk_img.width()
+        char_h = tk_img.height()
+
+        cx = (self.width / 2) + step_x_offset
         cy = self.height - (char_h / 2) - 10 + bob
+
+        # Emit subtle footstep puff behind trailing boot when each stride plants
+        if is_walking and abs(self.vx) >= 1.2:
+            walk_count = self.assets.frame_count("walk")
+            cycle_len = max(2, (walk_count * 2 - 2) if walk_count >= 2 else 2)
+            step_idx = int(self.walk_phase) % cycle_len
+            plant_indices = (0, cycle_len // 2)
+            if step_idx in plant_indices and step_idx != self._last_walk_step_idx:
+                self._last_walk_step_idx = step_idx
+                trail_dir = 1 if self.facing_left else -1
+                foot_x = cx + trail_dir * (char_w * 0.14)
+                foot_y = self.height - 14
+                self.particles.add_footstep_puff(foot_x, foot_y, direction=trail_dir)
 
         # ─ Draw character ─
         if self.canvas_img_id is None:

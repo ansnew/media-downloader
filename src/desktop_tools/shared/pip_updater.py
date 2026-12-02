@@ -1,4 +1,4 @@
-"""Runtime updater for the managed pip libraries (yt-dlp, Pillow).
+"""Runtime updater for managed pip libraries (yt-dlp).
 
 Each managed package is upgraded to the newest PyPI release, verified in a
 fresh interpreter, and automatically rolled back to the previous version
@@ -12,14 +12,19 @@ the threading and progress reporting around run_library_sync().
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import zipfile
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlparse
 
 import requests
 
@@ -28,11 +33,44 @@ from desktop_tools.shared.resources import get_user_data_dir
 # PyPI is the only host this module ever talks to. The URL is built from a
 # validated package name over fixed HTTPS, without following redirects.
 PYPI_HOST = "https://pypi.org"
+ALLOWED_WHEEL_HOSTS = {"files.pythonhosted.org", "pypi.org"}
 PYPI_PACKAGE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 STATE_FILE_NAME = "pip_versions.json"
 UPDATE_CHECK_THROTTLE_SECS = 24 * 3600
 PIP_TIMEOUT_SECS = 600
 VERIFY_TIMEOUT_SECS = 180
+
+
+def get_ytdlp_override_dir() -> Path:
+    """Writable per-user folder where packaged builds store updated pure-Python yt_dlp."""
+    return get_user_data_dir("Media Downloader") / "yt-dlp" / "override"
+
+
+def activate_packaged_ytdlp_override() -> Path | None:
+    """Insert the per-user yt-dlp override ahead of bundled modules (call before ``import yt_dlp``)."""
+    override_dir = get_ytdlp_override_dir()
+    if (override_dir / "yt_dlp" / "__init__.py").is_file():
+        override_str = str(override_dir)
+        if override_str not in sys.path:
+            sys.path.insert(0, override_str)
+        return override_dir
+    return None
+
+
+def clear_broken_ytdlp_override() -> None:
+    """Remove a broken yt-dlp override directory so startup falls back to the bundled copy."""
+    override_dir = get_ytdlp_override_dir()
+    override_str = str(override_dir)
+    if override_str in sys.path:
+        try:
+            sys.path.remove(override_str)
+        except ValueError:
+            pass
+    try:
+        if override_dir.exists():
+            shutil.rmtree(override_dir, ignore_errors=True)
+    except Exception:
+        pass
 
 # Packages the hub keeps current. verify_snippet runs in a fresh interpreter
 # because the app process has already imported (and cached) the old module.
@@ -41,15 +79,6 @@ MANAGED_PACKAGES = (
         "pip": "yt-dlp",
         "import": "yt_dlp",
         "verify_snippet": "import yt_dlp; print(yt_dlp.version.__version__)",
-    },
-    {
-        "pip": "pillow",
-        "import": "PIL",
-        "verify_snippet": (
-            "from PIL import Image; "
-            "Image.new('RGB', (2, 2)).tobytes(); "
-            "print(Image.__version__)"
-        ),
     },
 )
 
@@ -317,15 +346,159 @@ def _should_run_sync(state: dict) -> bool:
     return (time.time() - last) >= UPDATE_CHECK_THROTTLE_SECS
 
 
+def _current_loaded_ytdlp_version() -> str | None:
+    try:
+        import yt_dlp
+
+        ver = getattr(getattr(yt_dlp, "version", None), "__version__", None)
+        if ver:
+            return str(ver).strip()
+    except Exception:
+        pass
+    return installed_version("yt-dlp")
+
+
+def _extract_wheel_ytdlp(wheel_path: Path, target_dir: Path) -> None:
+    """Safely extract only ``yt_dlp/`` and ``yt_dlp-*.dist-info/`` from a verified wheel."""
+    if target_dir.exists():
+        shutil.rmtree(target_dir, ignore_errors=True)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    resolved_root = target_dir.resolve()
+
+    with zipfile.ZipFile(wheel_path, "r") as zf:
+        for member in zf.infolist():
+            name = member.filename
+            if not (name.startswith("yt_dlp/") or name.startswith("yt_dlp-")):
+                continue
+            if name.endswith("/"):
+                continue
+            dest = (target_dir / name).resolve()
+            if not str(dest).startswith(str(resolved_root)):
+                raise ValueError(f"Unsafe wheel path: {name}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(member, "r") as src, dest.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+
+    if not (target_dir / "yt_dlp" / "__init__.py").is_file() or not (target_dir / "yt_dlp" / "version.py").is_file():
+        raise RuntimeError("Downloaded yt-dlp wheel is missing core yt_dlp files.")
+
+
+def update_packaged_ytdlp(log: LogFn = _noop_log) -> dict:
+    """Update yt-dlp inside a packaged (.exe) build by installing its pure-Python PyPI wheel
+    into ``%LOCALAPPDATA%/Media Downloader/yt-dlp/override`` (no pip or Python needed).
+    """
+    pip_name = "yt-dlp"
+    previous = _current_loaded_ytdlp_version()
+    summary = {"pip": pip_name, "action": "unchanged", "from": previous, "to": previous}
+
+    try:
+        resp = _pypi_request(pip_name)
+        if resp.status_code != 200:
+            log(f"[Lib Update] {pip_name}: PyPI returned HTTP {resp.status_code}")
+            return summary
+        payload = resp.json()
+    except Exception as exc:
+        log(f"[Lib Update] {pip_name}: PyPI metadata lookup failed: {exc}")
+        return summary
+
+    latest = str((payload.get("info") or {}).get("version") or "").strip()
+    if not latest:
+        return summary
+    if previous == latest:
+        record_package_state(pip_name, current=previous, status="ok")
+        log(f"[Lib Update] {pip_name}: already on latest ({previous})")
+        return summary
+
+    # Find the pure-Python wheel (py3-none-any.whl) + SHA-256 digest
+    wheel_url = ""
+    expected_sha256 = ""
+    for item in payload.get("urls") or []:
+        if item.get("packagetype") == "bdist_wheel" and str(item.get("filename") or "").endswith(".whl"):
+            wheel_url = str(item.get("url") or "").strip()
+            expected_sha256 = str((item.get("digests") or {}).get("sha256") or "").strip().lower()
+            break
+
+    if not wheel_url:
+        log(f"[Lib Update] {pip_name}: no wheel found on PyPI for {latest}")
+        return summary
+
+    parsed_host = (urlparse(wheel_url).hostname or "").lower()
+    if urlparse(wheel_url).scheme != "https" or parsed_host not in ALLOWED_WHEEL_HOSTS:
+        log(f"[Lib Update] {pip_name}: blocked unexpected wheel host: {parsed_host}")
+        return summary
+
+    log(f"[Lib Update] {pip_name}: downloading packaged wheel {previous or '?'} -> {latest}")
+    override_dir = get_ytdlp_override_dir()
+    base_dir = override_dir.parent
+    base_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir = base_dir / "override_staging"
+    backup_dir = base_dir / "override_prev"
+
+    tmp_whl = Path(tempfile.gettempdir()) / f"yt_dlp_{latest}.whl"
+    try:
+        hasher = hashlib.sha256()
+        with requests.get(
+            wheel_url,
+            stream=True,
+            timeout=60,
+            headers={"User-Agent": "media-downloader-library-updater"},
+        ) as dl:
+            dl.raise_for_status()
+            with tmp_whl.open("wb") as out:
+                for chunk in dl.iter_content(chunk_size=65536):
+                    if chunk:
+                        out.write(chunk)
+                        hasher.update(chunk)
+
+        if expected_sha256 and hasher.hexdigest().lower() != expected_sha256:
+            raise RuntimeError("SHA-256 checksum mismatch on downloaded yt-dlp wheel.")
+
+        _extract_wheel_ytdlp(tmp_whl, staging_dir)
+
+        # Atomic swap with rollback backup
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir, ignore_errors=True)
+        if override_dir.exists():
+            override_dir.rename(backup_dir)
+        staging_dir.rename(override_dir)
+
+        record_package_state(pip_name, previous=previous, current=latest, status="ok")
+        summary["action"] = "updated"
+        summary["to"] = latest
+        log(f"[Lib Update] {pip_name}: packaged override updated to {latest}")
+        return summary
+    except Exception as exc:
+        log(f"[Lib Update] {pip_name}: packaged wheel update failed: {exc}")
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        if not override_dir.exists() and backup_dir.exists():
+            try:
+                backup_dir.rename(override_dir)
+            except Exception:
+                pass
+        return summary
+    finally:
+        try:
+            tmp_whl.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def run_library_sync(force: bool = False, log: LogFn = _noop_log) -> dict:
     """Bring every managed package up to date, rolling back broken updates.
 
+    Works in BOTH source runs (via pip) and packaged ``.exe`` builds (via
+    verified pure-Python PyPI wheel overlay for ``yt-dlp``).
     force=True bypasses the 24-hour throttle (manual "update now").
     """
     state = read_state()
     if not force and not _should_run_sync(state):
         log("[Lib Update] Skipped: last check ran within 24 hours")
         return {"ran": False}
+
+    if getattr(sys, "frozen", False):
+        results = [update_packaged_ytdlp(log)]
+        record_package_state("_last_sync", current=time.time())
+        return {"ran": True, "results": results}
 
     results: list[dict] = []
     # Self-heal first: an interrupted or failed update from an earlier run.

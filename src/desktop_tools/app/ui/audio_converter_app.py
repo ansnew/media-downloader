@@ -770,9 +770,7 @@ def open_audio_converter_window(parent=None, default_output_dir=None):
         return audio_converter_window
 
     audio_converter_window = AudioConverterApp(parent=parent, default_output_dir=default_output_dir)
-    if parent is not None and parent.winfo_exists():
-        audio_converter_window.transient(parent)
-        audio_converter_window.after_idle(lambda: center_window(audio_converter_window, parent))
+    audio_converter_window.after_idle(lambda: center_window(audio_converter_window))
     return audio_converter_window
 
 

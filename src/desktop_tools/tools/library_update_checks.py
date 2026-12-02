@@ -17,7 +17,7 @@ def check_import_and_registry() -> None:
     from desktop_tools.shared import pip_updater
 
     names = [entry["pip"] for entry in pip_updater.MANAGED_PACKAGES]
-    if names != ["yt-dlp", "pillow"]:
+    if names != ["yt-dlp"]:
         raise SystemExit(f"Unexpected managed package list: {names}")
     for entry in pip_updater.MANAGED_PACKAGES:
         if not entry.get("verify_snippet"):

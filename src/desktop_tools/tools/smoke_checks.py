@@ -28,6 +28,7 @@ LAUNCHER_FUNCTIONS = (
     "open_data_recovery",
     "open_pdf_migrator",
     "open_screen_ocr",
+    "open_lingolearn",
     "open_screenshot_studio",
     "open_yscreenrecorder",
     "open_anika",
@@ -41,6 +42,7 @@ UI_APP_MODULES = (
     "desktop_tools.app.ui.data_recovery_app",
     "desktop_tools.app.ui.pdf_migrator_app",
     "desktop_tools.app.ui.ocr_app",
+    "desktop_tools.app.ui.lingolearn_app",
     "desktop_tools.app.ui.screenshot_app",
     "desktop_tools.app.ui.yscreenrecorder_app",
 )

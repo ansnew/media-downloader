@@ -904,9 +904,7 @@ def open_image_converter_window(parent=None, default_output_dir=None):
         return image_converter_window
 
     image_converter_window = ImageConverterApp(parent=parent, default_output_dir=default_output_dir)
-    if parent is not None and parent.winfo_exists():
-        image_converter_window.transient(parent)
-        image_converter_window.after_idle(lambda: center_window(image_converter_window, parent))
+    image_converter_window.after_idle(lambda: center_window(image_converter_window))
     return image_converter_window
 
 

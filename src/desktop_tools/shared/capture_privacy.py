@@ -68,6 +68,29 @@ def _walk_windows(widget):
         return
 
 
+def force_window_repaint(widget) -> None:
+    """Force Windows DWM + Tk to fully repaint a window and its children after deiconify."""
+    if widget is None:
+        return
+    try:
+        if not widget.winfo_exists():
+            return
+        widget.update_idletasks()
+    except Exception:
+        return
+    user32 = _user32()
+    if user32 is None:
+        return
+    hwnd = _root_hwnd(widget)
+    if not hwnd:
+        return
+    try:
+        # RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+        user32.RedrawWindow(hwnd, None, None, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400)
+    except Exception:
+        pass
+
+
 def set_app_windows_capture_exclusion(root_widget, exclude: bool) -> list:
     """Apply capture exclusion to an app root and all its child windows.
 

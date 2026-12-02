@@ -104,11 +104,7 @@ class AnikaBreakSettingsWindow(tk.Toplevel):
         self.stay_scale.set(self.stay_var.get())
         self._sync_controls()
         self.protocol("WM_DELETE_WINDOW", self._close)
-        if parent is not None and parent.winfo_exists():
-            self.transient(parent)
-            self.after_idle(lambda: center_window(self, parent))
-        else:
-            self.after_idle(lambda: center_window(self))
+        self.after_idle(lambda: center_window(self))
         self.lift()
         self.focus_force()
 
