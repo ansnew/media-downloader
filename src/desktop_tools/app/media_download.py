@@ -301,7 +301,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "4.2.2"
+    APP_VERSION_MAIN = "4.2.3"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150
@@ -778,42 +778,95 @@ def _is_msix_packaged() -> bool:
         return False
 
 
+def _get_msix_package_family_name() -> str:
+    """Return the current MSIX PackageFamilyName, or '' when unpackaged."""
+    if not IS_WINDOWS:
+        return ""
+    try:
+        length = ctypes.c_uint32(0)
+        rc = ctypes.windll.kernel32.GetCurrentPackageFamilyName(ctypes.byref(length), None)
+        if rc != 122 or length.value <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(length.value)
+        rc = ctypes.windll.kernel32.GetCurrentPackageFamilyName(ctypes.byref(length), buf)
+        return buf.value.strip() if rc == 0 else ""
+    except Exception:
+        return ""
+
+
+def _read_msix_startup_task_state_registry() -> str | None:
+    """Instant 0ms read of MSIX StartupTask state from Windows SystemAppData registry.
+
+    Windows StartupTaskState enum values:
+      0 = Disabled, 1 = DisabledByUser, 2 = Enabled, 3 = DisabledByPolicy, 4 = EnabledByPolicy
+    """
+    if not IS_WINDOWS or winreg is None:
+        return None
+    pfn = _get_msix_package_family_name()
+    if not pfn:
+        return None
+    reg_path = (
+        rf"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion"
+        rf"\AppModel\SystemAppData\{pfn}\{MSIX_STARTUP_TASK_ID}"
+    )
+    state_map = {
+        0: "Disabled",
+        1: "DisabledByUser",
+        2: "Enabled",
+        3: "DisabledByPolicy",
+        4: "EnabledByPolicy",
+    }
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_READ)
+        try:
+            val, _ = winreg.QueryValueEx(key, "State")
+            return state_map.get(int(val))
+        finally:
+            key.Close()
+    except Exception:
+        return None
+
+
 def _run_msix_startup_task_ps(action: str) -> str:
-    """Query or toggle the MSIX Windows StartupTask via WinRT PowerShell."""
+    """Query or toggle the MSIX Windows StartupTask via PowerShell 5.1 WinRT AsTask."""
     if not IS_WINDOWS:
         return ""
     task_id = MSIX_STARTUP_TASK_ID
+    # Windows PowerShell 5.1 returns System.__ComObject for WinRT IAsyncOperation<T>
+    # (no .GetAwaiter()), so we MUST bridge via System.WindowsRuntimeSystemExtensions.AsTask.
+    preamble = (
+        "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+        "$tTask = [Windows.ApplicationModel.StartupTask,Windows.ApplicationModel,ContentType=WindowsRuntime]; "
+        "$tState = [Windows.ApplicationModel.StartupTaskState,Windows.ApplicationModel,ContentType=WindowsRuntime]; "
+        "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
+        "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' "
+        "})[0]; "
+        f"$op = $tTask::GetAsync('{task_id}'); "
+        "$w1 = $asTask.MakeGenericMethod($tTask).Invoke($null, @($op)); $w1.Wait(); $t = $w1.Result; "
+    )
     if action == "status":
-        body = (
-            f"$t = [Windows.ApplicationModel.StartupTask,Windows.ApplicationModel,ContentType=WindowsRuntime]"
-            f"::GetAsync('{task_id}').GetAwaiter().GetResult(); "
-            "$t.State.ToString()"
-        )
+        body = preamble + "Write-Output $t.State.ToString()"
     elif action == "enable":
         body = (
-            f"$t = [Windows.ApplicationModel.StartupTask,Windows.ApplicationModel,ContentType=WindowsRuntime]"
-            f"::GetAsync('{task_id}').GetAwaiter().GetResult(); "
-            "$s = $t.RequestEnableAsync().GetAwaiter().GetResult(); "
-            "$s.ToString()"
+            preamble
+            + "$op2 = $t.RequestEnableAsync(); "
+            + "$w2 = $asTask.MakeGenericMethod($tState).Invoke($null, @($op2)); $w2.Wait(); "
+            + "Write-Output $w2.Result.ToString()"
         )
     else:
-        body = (
-            f"$t = [Windows.ApplicationModel.StartupTask,Windows.ApplicationModel,ContentType=WindowsRuntime]"
-            f"::GetAsync('{task_id}').GetAwaiter().GetResult(); "
-            "$t.Disable(); "
-            "$t.State.ToString()"
-        )
+        body = preamble + "$t.Disable(); Write-Output $t.State.ToString()"
     try:
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", body],
             capture_output=True,
             text=True,
-            timeout=8,
+            timeout=10,
             check=False,
             creationflags=creation_flags,
         )
-        return (proc.stdout or "").strip()
+        lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+        return lines[-1] if lines else ""
     except Exception:
         return ""
 
@@ -876,6 +929,9 @@ def is_auto_start_enabled():
     if not IS_WINDOWS:
         return False
     if _is_msix_packaged():
+        reg_state = _read_msix_startup_task_state_registry()
+        if reg_state is not None:
+            return reg_state in {"Enabled", "EnabledByPolicy"}
         state = _run_msix_startup_task_ps("status")
         return state in {"Enabled", "EnabledByPolicy"}
     if winreg is None:
@@ -915,17 +971,35 @@ def toggle_auto_start():
     desired = bool(auto_start_var.get()) if 'auto_start_var' in globals() else not auto_start_enabled
 
     if _is_msix_packaged():
-        state = _run_msix_startup_task_ps("enable" if desired else "disable")
-        actual = state in {"Enabled", "EnabledByPolicy"}
-        auto_start_enabled = actual
-        if 'auto_start_var' in globals():
-            auto_start_var.set(actual)
-        if desired and state == "DisabledByUser":
-            messagebox.showinfo(
-                "Windows Startup Disabled",
-                "Windows Startup Apps has disabled Media Downloader.\n"
-                "Turn it back on in Windows Settings → Apps → Startup.",
-            )
+        # Run WinRT StartupTask toggle off the Tk main thread so the GUI never freezes
+        def _msix_worker(want_enabled: bool):
+            global auto_start_enabled
+            state = _run_msix_startup_task_ps("enable" if want_enabled else "disable")
+            if not state:
+                # Fallback to reading current registry state if PowerShell returned empty
+                state = _read_msix_startup_task_state_registry() or ""
+            actual = state in {"Enabled", "EnabledByPolicy"}
+            auto_start_enabled = actual
+
+            def _apply_ui():
+                if 'auto_start_var' in globals():
+                    auto_start_var.set(actual)
+                if want_enabled and state == "DisabledByUser":
+                    messagebox.showinfo(
+                        "Windows Startup Disabled",
+                        "Windows Startup Apps has disabled Media Downloader.\n"
+                        "Turn it back on in Windows Settings → Apps → Startup.",
+                    )
+                elif want_enabled and state == "DisabledByPolicy":
+                    messagebox.showinfo(
+                        "Windows Startup Policy",
+                        "Auto-start is disabled by a Windows Group Policy on this PC.",
+                    )
+                log(f"Auto-start with Windows: {state or ('Enabled' if actual else 'Disabled')}")
+
+            ui_queue.put(_apply_ui)
+
+        threading.Thread(target=_msix_worker, args=(desired,), daemon=True, name="MSIXStartupToggle").start()
         return
 
     if winreg is None:
@@ -7752,7 +7826,7 @@ def _force_root_repaint(_event=None):
 
 
 def show_window():
-    """Show the main window and force a clean DWM + Tk repaint (prevents white-screen)."""
+    """Show the main window cleanly without triggering RDW_ERASE white-screen."""
     try:
         root.deiconify()
         if root.state() == "iconic":
@@ -7760,19 +7834,7 @@ def show_window():
         root.lift()
         root.focus_force()
         root.update_idletasks()
-        # 1-pixel layout nudge forces Windows 11 DWM + Tk 8.6 to discard any stale
-        # white backing surface after long tray hides, sleep, or monitor changes.
-        try:
-            w = root.winfo_width()
-            h = root.winfo_height()
-            if w > 100 and h > 100:
-                root.geometry(f"{w + 1}x{h}")
-                root.update_idletasks()
-                root.geometry(f"{w}x{h}")
-        except Exception:
-            pass
-        _force_root_repaint()
-        root.after(60, _force_root_repaint)
+        root.after_idle(_force_root_repaint)
     except Exception:
         pass
 
@@ -8571,9 +8633,8 @@ if __name__ == "__main__":
         if launched_by_autostart:
             root.withdraw()
         else:
-            root.update_idletasks()
-            center_window(root)
-            show_window()
+            # Show inside mainloop() so Tk's Expose/WM_PAINT event pump is already active
+            root.after(0, lambda: (center_window(root), show_window()))
         
         root.mainloop()
     except KeyboardInterrupt:

@@ -32,6 +32,8 @@ def _user32():
             u32.SetWindowDisplayAffinity.restype = wintypes.BOOL
             u32.RedrawWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.HRGN, wintypes.UINT]
             u32.RedrawWindow.restype = wintypes.BOOL
+            u32.InvalidateRect.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.BOOL]
+            u32.InvalidateRect.restype = wintypes.BOOL
             u32.SetWindowPos.argtypes = [
                 wintypes.HWND, wintypes.HWND,
                 ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -85,7 +87,13 @@ def _walk_windows(widget):
 
 
 def force_window_repaint(widget) -> None:
-    """Force Windows DWM + Tk to fully repaint a window and its children after deiconify."""
+    """Safely ask Windows + Tk to repaint a window without erasing it to white.
+
+    Note: Never pass RDW_ERASE | RDW_UPDATENOW to Tk 8.6 windows on Windows —
+    Tk paints asynchronously via Tcl idle callbacks, so synchronous erase+validate
+    leaves the HWND blank white. InvalidateRect(..., False) + update_idletasks()
+    triggers a clean Tk Expose redraw with zero white flash.
+    """
     if widget is None:
         return
     try:
@@ -101,10 +109,8 @@ def force_window_repaint(widget) -> None:
     if not hwnd:
         return
     try:
-        # SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
-        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020)
-        # RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
-        user32.RedrawWindow(hwnd, None, None, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400)
+        # Invalidate without bErase (False) so Tk repaints cleanly on its idle loop
+        user32.InvalidateRect(hwnd, None, False)
     except Exception:
         pass
 

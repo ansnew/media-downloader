@@ -38,7 +38,7 @@ def read_package_version() -> str:
         parts = ["2", "0", "0"]
         try:
             flags = json.loads(APP_FLAGS_PATH.read_text(encoding="utf-8"))
-            raw = str(flags.get("versions", {}).get("media_downloader") or "4.2.2")
+            raw = str(flags.get("versions", {}).get("media_downloader") or "4.2.3")
             parts = raw.lstrip("v").split(".")
         except Exception:
             pass

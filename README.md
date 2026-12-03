@@ -4,7 +4,7 @@ Desktop suite by **ANSNEW TECH.** for downloading video and audio, managing dire
 
 <img width="883" height="896" alt="Screenshot 2026-11-29 151448" src="https://github.com/user-attachments/assets/4ad182c0-4768-40de-8823-46b34ae1d95c" />
 
-Free, MIT licensed, no account. **Version 4.2.2**. Windows and Linux.
+Free, MIT licensed, no account. **Version 4.2.3**. Windows and Linux.
 
 Site downloads use **yt-dlp**. Conversion and recording use **FFmpeg**. Image conversion and anti-aliased screenshot annotation use **Pillow**. PDF merging uses **pypdf**. Screen OCR uses **Tesseract OCR** or **Windows Built-in OCR**. LingoLearn speech uses **Windows SAPI TTS**.
 
@@ -63,7 +63,7 @@ All tool shortcuts can be customized in **Tools → Shortcut Settings...** (with
 
 ## Releases
 
-Pushing a version tag (`v4.2.2`) to GitHub runs the release workflow, which builds the Windows setup (`.exe`, NSIS), the Store MSIX, and the Linux AppImage, then publishes all three on the GitHub Releases page with checksums.
+Pushing a version tag (`v4.2.3`) to GitHub runs the release workflow, which builds the Windows setup (`.exe`, NSIS), the Store MSIX, and the Linux AppImage, then publishes all three on the GitHub Releases page with checksums.
 
 ## Privacy
 
