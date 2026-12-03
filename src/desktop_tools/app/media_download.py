@@ -301,7 +301,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "4.2.1"
+    APP_VERSION_MAIN = "4.2.2"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150
@@ -761,33 +761,133 @@ def create_progress_hook():
 AUTOSTART_RUN_NAME = "Media Downloader"
 AUTOSTART_LEGACY_RUN_NAMES = ("Video Downloader",)
 AUTOSTART_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+MSIX_STARTUP_TASK_ID = "MediaDownloaderStartup"
+
+
+def _is_msix_packaged() -> bool:
+    """Return True when running inside a Windows MSIX / Microsoft Store package."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        length = ctypes.c_uint32(0)
+        rc = ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(length), None)
+        # 15700 = APPMODEL_ERROR_NO_PACKAGE; 122 = ERROR_INSUFFICIENT_BUFFER (packaged!)
+        return rc == 122 and length.value > 0
+    except Exception:
+        return False
+
+
+def _run_msix_startup_task_ps(action: str) -> str:
+    """Query or toggle the MSIX Windows StartupTask via WinRT PowerShell."""
+    if not IS_WINDOWS:
+        return ""
+    task_id = MSIX_STARTUP_TASK_ID
+    if action == "status":
+        body = (
+            f"$t = [Windows.ApplicationModel.StartupTask,Windows.ApplicationModel,ContentType=WindowsRuntime]"
+            f"::GetAsync('{task_id}').GetAwaiter().GetResult(); "
+            "$t.State.ToString()"
+        )
+    elif action == "enable":
+        body = (
+            f"$t = [Windows.ApplicationModel.StartupTask,Windows.ApplicationModel,ContentType=WindowsRuntime]"
+            f"::GetAsync('{task_id}').GetAwaiter().GetResult(); "
+            "$s = $t.RequestEnableAsync().GetAwaiter().GetResult(); "
+            "$s.ToString()"
+        )
+    else:
+        body = (
+            f"$t = [Windows.ApplicationModel.StartupTask,Windows.ApplicationModel,ContentType=WindowsRuntime]"
+            f"::GetAsync('{task_id}').GetAwaiter().GetResult(); "
+            "$t.Disable(); "
+            "$t.State.ToString()"
+        )
+    try:
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", body],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+            creationflags=creation_flags,
+        )
+        return (proc.stdout or "").strip()
+    except Exception:
+        return ""
+
+
+def _is_startup_approved_disabled(name: str) -> bool:
+    """Return True if Task Manager / Windows Startup Apps disabled this HKCU Run entry."""
+    if not IS_WINDOWS or winreg is None:
+        return False
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_APPROVED_KEY, 0, winreg.KEY_READ)
+        try:
+            data, _reg_type = winreg.QueryValueEx(key, name)
+            if isinstance(data, (bytes, bytearray)) and len(data) >= 1:
+                # 0x02 or 0x06 = enabled; 0x03 or odd = disabled by user/policy
+                return (data[0] & 0x01) == 1
+        except OSError:
+            return False
+        finally:
+            key.Close()
+    except Exception:
+        pass
+    return False
+
+
+def _clear_startup_approved_override(name: str) -> None:
+    """Remove any Task Manager disabled override for the Run entry when re-enabling."""
+    if not IS_WINDOWS or winreg is None:
+        return
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_APPROVED_KEY, 0, winreg.KEY_SET_VALUE)
+        try:
+            winreg.DeleteValue(key, name)
+        except OSError:
+            pass
+        finally:
+            key.Close()
+    except Exception:
+        pass
+
 
 def _autostart_command():
     """Command line used for the Windows auto-start Run entry.
 
-    Packaged runtime: launch the installed executable itself (never the
-    internal PyInstaller script path). Source runtime: prefer pythonw.exe
-    so starting with Windows does not flash a console window.
+    Packaged runtime: launch the installed executable itself with --autostart.
+    Source runtime: launch run.py via pythonw.exe so PYTHONPATH/src is configured
+    and no console window flashes on logon.
     """
     if is_packaged_runtime():
-        return f'"{sys.executable}"'
-    script_path = os.path.abspath(__file__)
+        return f'"{sys.executable}" --autostart'
+    run_py = get_project_root() / "run.py"
+    script_path = str(run_py) if run_py.is_file() else os.path.abspath(__file__)
     python_dir = Path(sys.executable).parent
     windowed_python = python_dir / "pythonw.exe"
     python_path = windowed_python if windowed_python.is_file() else Path(sys.executable)
-    return f'"{python_path}" "{script_path}"'
+    return f'"{python_path}" "{script_path}" --autostart'
+
 
 def is_auto_start_enabled():
-    """Check if the application is set to start with Windows"""
-    if not IS_WINDOWS or winreg is None:
+    """Check if the application is actually enabled to start with Windows."""
+    if not IS_WINDOWS:
+        return False
+    if _is_msix_packaged():
+        state = _run_msix_startup_task_ps("status")
+        return state in {"Enabled", "EnabledByPolicy"}
+    if winreg is None:
         return False
     try:
         key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0, winreg.KEY_READ)
         try:
             for name in (AUTOSTART_RUN_NAME, *AUTOSTART_LEGACY_RUN_NAMES):
                 try:
-                    winreg.QueryValueEx(key, name)
-                    return True
+                    val, _ = winreg.QueryValueEx(key, name)
+                    if val and not _is_startup_approved_disabled(name):
+                        return True
                 except OSError:
                     continue
             return False
@@ -798,21 +898,47 @@ def is_auto_start_enabled():
         return False
 
 
-auto_start_enabled = is_auto_start_enabled()
+# For MSIX installs, avoid blocking module startup with WinRT PowerShell; refreshed async below.
+auto_start_enabled = False if _is_msix_packaged() else is_auto_start_enabled()
+
 
 def toggle_auto_start():
-    """Toggle auto-start with Windows"""
+    """Toggle auto-start with Windows (supports MSIX StartupTask and Win32 HKCU Run)."""
     global auto_start_enabled
-    if not IS_WINDOWS or winreg is None:
+    if not IS_WINDOWS:
         auto_start_enabled = False
         if 'auto_start_var' in globals():
             auto_start_var.set(False)
         messagebox.showinfo("Not Supported", "Auto-start is available on Windows only.")
         return
+
+    desired = bool(auto_start_var.get()) if 'auto_start_var' in globals() else not auto_start_enabled
+
+    if _is_msix_packaged():
+        state = _run_msix_startup_task_ps("enable" if desired else "disable")
+        actual = state in {"Enabled", "EnabledByPolicy"}
+        auto_start_enabled = actual
+        if 'auto_start_var' in globals():
+            auto_start_var.set(actual)
+        if desired and state == "DisabledByUser":
+            messagebox.showinfo(
+                "Windows Startup Disabled",
+                "Windows Startup Apps has disabled Media Downloader.\n"
+                "Turn it back on in Windows Settings → Apps → Startup.",
+            )
+        return
+
+    if winreg is None:
+        auto_start_enabled = False
+        if 'auto_start_var' in globals():
+            auto_start_var.set(False)
+        return
+
     try:
         key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0, winreg.KEY_SET_VALUE)
-        if auto_start_var.get():
+        if desired:
             winreg.SetValueEx(key, AUTOSTART_RUN_NAME, 0, winreg.REG_SZ, _autostart_command())
+            _clear_startup_approved_override(AUTOSTART_RUN_NAME)
             for legacy_name in AUTOSTART_LEGACY_RUN_NAMES:
                 try:
                     winreg.DeleteValue(key, legacy_name)
@@ -827,10 +953,12 @@ def toggle_auto_start():
                     pass
             print("Auto-start disabled")
         key.Close()
-        auto_start_enabled = bool(auto_start_var.get())
+        auto_start_enabled = desired
     except Exception as e:
         print(f"Error toggling auto-start: {e}")
         auto_start_enabled = is_auto_start_enabled()
+        if 'auto_start_var' in globals():
+            auto_start_var.set(auto_start_enabled)
 
 def is_packaged_runtime():
     """Return True when running as a packaged Windows executable (PyInstaller)."""
@@ -1508,8 +1636,10 @@ def debug_update_check():
     set_status_threadsafe("Checking for app updates in background...")
     open_update_system(start_check=True, auto_apply=True)
 
-# Create main window
+# Create main window (stay withdrawn until all widgets, menus & icons are fully built
+# so Windows DWM never flashes a blank white surface during startup)
 root = tk.Tk()
+root.withdraw()
 root.title("Media Downloader")
 root.geometry("880x840")
 root.minsize(760, 740)
@@ -7622,15 +7752,27 @@ def _force_root_repaint(_event=None):
 
 
 def show_window():
-    """Show the main window and force a clean repaint."""
+    """Show the main window and force a clean DWM + Tk repaint (prevents white-screen)."""
     try:
         root.deiconify()
         if root.state() == "iconic":
             root.state("normal")
         root.lift()
         root.focus_force()
+        root.update_idletasks()
+        # 1-pixel layout nudge forces Windows 11 DWM + Tk 8.6 to discard any stale
+        # white backing surface after long tray hides, sleep, or monitor changes.
+        try:
+            w = root.winfo_width()
+            h = root.winfo_height()
+            if w > 100 and h > 100:
+                root.geometry(f"{w + 1}x{h}")
+                root.update_idletasks()
+                root.geometry(f"{w}x{h}")
+        except Exception:
+            pass
         _force_root_repaint()
-        root.after(40, _force_root_repaint)
+        root.after(60, _force_root_repaint)
     except Exception:
         pass
 
@@ -8317,14 +8459,30 @@ def _clipboard_fingerprint(text):
     return (len(raw), hashlib.sha256(raw).digest())
 
 
+_last_clipboard_seq_num = None
+
+
 def check_clipboard():
-    global last_clipboard_fingerprint
+    global last_clipboard_fingerprint, _last_clipboard_seq_num
     try:
-        clipboard_content = pyperclip.paste()
-        if isinstance(clipboard_content, str):
-            clipboard_content = clipboard_content.strip()
-        else:
-            clipboard_content = ""
+        # On Windows, check the lock-free clipboard sequence number first so we NEVER
+        # open/lock the clipboard or block the Tk main thread when nothing changed.
+        clipboard_changed = True
+        if IS_WINDOWS:
+            try:
+                seq = int(ctypes.windll.user32.GetClipboardSequenceNumber())
+                if _last_clipboard_seq_num is not None and seq == _last_clipboard_seq_num:
+                    clipboard_changed = False
+                else:
+                    _last_clipboard_seq_num = seq
+            except Exception:
+                pass
+
+        clipboard_content = ""
+        if clipboard_changed:
+            raw_clip = pyperclip.paste()
+            if isinstance(raw_clip, str):
+                clipboard_content = raw_clip.strip()
 
         if clipboard_content:
             fingerprint = _clipboard_fingerprint(clipboard_content)
@@ -8395,11 +8553,27 @@ if __name__ == "__main__":
         except Exception as _ll_err:
             debug_print("LingoLearn background listener start failed:", _ll_err)
         
-        # Show the window by default
-        root.deiconify()
-        center_window(root)
-        root.lift()
-        root.focus_force()
+        # Refresh MSIX startup task status off the UI thread so startup never blocks Tk
+        if _is_msix_packaged():
+            def _refresh_msix_autostart():
+                global auto_start_enabled
+                enabled = is_auto_start_enabled()
+                auto_start_enabled = enabled
+                ui_queue.put(lambda val=enabled: auto_start_var.set(val))
+
+            threading.Thread(target=_refresh_msix_autostart, daemon=True).start()
+
+        # Start silently in the system tray when launched automatically at Windows logon
+        launched_by_autostart = any(
+            arg.lower() in {"--autostart", "--minimized", "-minimized"}
+            for arg in sys.argv[1:]
+        )
+        if launched_by_autostart:
+            root.withdraw()
+        else:
+            root.update_idletasks()
+            center_window(root)
+            show_window()
         
         root.mainloop()
     except KeyboardInterrupt:

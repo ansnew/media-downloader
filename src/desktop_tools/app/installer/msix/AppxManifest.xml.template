@@ -2,8 +2,9 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  IgnorableNamespaces="uap desktop rescap">
   <Identity
     Name="{{IDENTITY_NAME}}"
     Publisher="{{PUBLISHER}}"
@@ -13,7 +14,7 @@
     <DisplayName>{{DISPLAY_NAME}}</DisplayName>
     <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <Description>Download, convert, capture, and remove backgrounds from one desktop hub.</Description>
+    <Description>Download, convert, capture, recover files, OCR, and learn phonetics from one desktop hub.</Description>
   </Properties>
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
@@ -25,7 +26,7 @@
     <Application Id="MediaDownloader" Executable="Media-Downloader.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="{{DISPLAY_NAME}}"
-        Description="Desktop hub for downloads, conversion, screenshots, recording, and background removal."
+        Description="Desktop hub for downloads, conversion, screenshots, recording, OCR, and LingoLearn phonetics."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
@@ -34,6 +35,11 @@
           Square71x71Logo="Assets\Square71x71Logo.png" />
         <uap:SplashScreen Image="Assets\SplashScreen.png" />
       </uap:VisualElements>
+      <Extensions>
+        <desktop:Extension Category="windows.startupTask" Executable="Media-Downloader.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="MediaDownloaderStartup" Enabled="true" DisplayName="{{DISPLAY_NAME}}" />
+        </desktop:Extension>
+      </Extensions>
     </Application>
   </Applications>
   <Capabilities>

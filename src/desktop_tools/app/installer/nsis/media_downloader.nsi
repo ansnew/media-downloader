@@ -26,7 +26,7 @@ Unicode true
 !define INNO_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{EE7A0919-7BE4-4A6D-AB0A-DBD30A51C5B4}_is1"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "4.2.1"
+  !define APP_VERSION "4.2.2"
 !endif
 !ifndef APP_VERSION_WIN
   !define APP_VERSION_WIN "${APP_VERSION}.0"
@@ -114,8 +114,9 @@ SectionEnd
 ; On by default: fresh installs start Media Downloader with Windows.
 ; The in-app Auto-start checkbox turns it off later if wanted.
 Section "Start with Windows" SEC_AUTOSTART
-  WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\${APP_EXE_NAME}"'
+  WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\${APP_EXE_NAME}" --autostart'
   DeleteRegValue HKCU "${APP_RUN_KEY}" "${LEGACY_RUN_NAME}"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APP_NAME}"
 SectionEnd
 
 ; ─── Installer callbacks ──────────────────────────────────────────────

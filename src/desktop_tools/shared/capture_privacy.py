@@ -22,8 +22,24 @@ def _user32():
         return None
     try:
         import ctypes
+        from ctypes import wintypes
 
-        return ctypes.windll.user32
+        u32 = ctypes.windll.user32
+        if not getattr(u32, "_md_privacy_typed", False):
+            u32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+            u32.GetAncestor.restype = wintypes.HWND
+            u32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+            u32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+            u32.RedrawWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.HRGN, wintypes.UINT]
+            u32.RedrawWindow.restype = wintypes.BOOL
+            u32.SetWindowPos.argtypes = [
+                wintypes.HWND, wintypes.HWND,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                wintypes.UINT,
+            ]
+            u32.SetWindowPos.restype = wintypes.BOOL
+            u32._md_privacy_typed = True
+        return u32
     except Exception:
         return None
 
@@ -85,6 +101,8 @@ def force_window_repaint(widget) -> None:
     if not hwnd:
         return
     try:
+        # SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020)
         # RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
         user32.RedrawWindow(hwnd, None, None, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400)
     except Exception:
