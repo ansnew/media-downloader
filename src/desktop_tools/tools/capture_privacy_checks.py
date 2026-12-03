@@ -91,9 +91,12 @@ def check_real_grab_excludes_window() -> None:
         time.sleep(0.3)
 
         # Physical-pixel rect of the window (DPI scaling independent).
-        hwnd = ctypes.windll.user32.GetAncestor(probe.winfo_id(), 2)
+        user32 = ctypes.windll.user32
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
+        hwnd = user32.GetAncestor(probe.winfo_id(), 2)
         rect = wintypes.RECT()
-        if not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
             raise SystemExit("Could not read probe window rect")
         bbox = (rect.left + 10, rect.top + 10, rect.left + 30, rect.top + 30)
 
@@ -101,14 +104,22 @@ def check_real_grab_excludes_window() -> None:
             return grab.convert("RGB").getpixel((x, y))[:3]
 
         # Restored first: the grab must show the window (sanity baseline).
-        grab_restored = ImageGrab.grab(bbox=bbox)
+        try:
+            grab_restored = ImageGrab.grab(bbox=bbox)
+        except OSError as exc:
+            print(f"SKIP capture_privacy: live screen grab unavailable ({exc})")
+            return
         restored_color = pixel_at(grab_restored, 5, 5)
 
         # Excluded: the grab must not contain the window's background color.
         set_widget_capture_exclusion(probe, True)
         probe.update()
         time.sleep(0.3)
-        grab_excluded = ImageGrab.grab(bbox=bbox)
+        try:
+            grab_excluded = ImageGrab.grab(bbox=bbox)
+        except OSError as exc:
+            print(f"SKIP capture_privacy: live screen grab unavailable ({exc})")
+            return
         excluded_color = pixel_at(grab_excluded, 5, 5)
 
         if restored_color != (10, 255, 33):

@@ -56,9 +56,12 @@ def check_command_packaged_mode() -> None:
         sys.executable = original_executable
         hub.is_packaged_runtime = original_is_packaged
 
-    stripped = command.strip().strip('"')
-    if not stripped.lower().endswith(".exe"):
-        raise SystemExit(f"Packaged command must be the bare exe, got: {command}")
+    import shlex
+
+    parts = shlex.split(command, posix=False)
+    exe_token = (parts[0] if parts else "").strip().strip('"')
+    if not exe_token.lower().endswith(".exe"):
+        raise SystemExit(f"Packaged command must launch the installed exe, got: {command}")
     if "media_download.py" in command.lower() or "_internal" in command.lower():
         raise SystemExit(f"Packaged command must not reference internal scripts: {command}")
     print(f"OK autostart: packaged command -> {command}")
