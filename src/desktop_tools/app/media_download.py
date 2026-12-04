@@ -40,7 +40,6 @@ import sys
 import ctypes
 from ctypes import wintypes
 import re
-from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlencode, urlparse, urlunparse
 import validators
 import yt_dlp.postprocessor.ffmpeg
@@ -138,11 +137,17 @@ try:
         set_custom_ffmpeg_paths,
         update_managed_ffmpeg_if_needed,
     )
-    from desktop_tools.shared.direct_download import DirectDownloadError, open_validated_stream
+    from desktop_tools.shared.direct_download import (
+        DirectDownloadError,
+        check_disk_space_for_download,
+        open_validated_stream,
+    )
     from desktop_tools.shared.direct_download_manager import DirectDownloadManager
     from desktop_tools.shared.dependency_progress import DependencyProgressPanel, parse_progress_percent
     from desktop_tools.shared.url_guard import RELEASE_HOSTS, URLBlockedError, validate_http_url
+    from desktop_tools.shared.crash_report import install_crash_hooks, log_swallowed, write_crash_report
     from desktop_tools.shared import pip_updater
+    install_crash_hooks()
     pip_updater_available = True
 except Exception:
     WM_HOTKEY = 0x0312
@@ -301,7 +306,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "4.2.3"
+    APP_VERSION_MAIN = "4.2.4"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150
@@ -449,15 +454,29 @@ def setup_debugging():
             return
             
         error_msg = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
+        try:
+            write_crash_report(exc_type, exc_value, exc_traceback, source="media_download.excepthook")
+        except Exception:
+            pass
         if DEBUG_MODE:
             debug_print(f"\n[CRITICAL ERROR]:\n{error_msg}")
         
-        # If message box is available, show error
+        # Always print to stderr so CLI/test failures are visible, and only show
+        # a modal dialog when the main Tk window is actually mapped and visible.
         try:
-            if 'messagebox' in globals():
+            sys.__stderr__.write(error_msg)
+        except Exception:
+            pass
+        try:
+            if (
+                'messagebox' in globals()
+                and 'root' in globals()
+                and root.winfo_exists()
+                and root.winfo_viewable()
+            ):
                 messagebox.showerror("Critical Error", 
-                    f"An unexpected error occurred: {exc_value}\n\nSee console for details.")
-        except:
+                    f"An unexpected error occurred: {exc_value}\n\nSee crash log in %LOCALAPPDATA%\\Media Downloader for details.")
+        except Exception:
             pass
     
     # Install the exception handler
@@ -557,6 +576,7 @@ def default_app_settings():
         'max_files': '100',
         'auto_update_packages': True,
         'auto_catch_direct_links': True,
+        'ffmpeg_auto_download_consent': None,
     }
 
 def normalize_bool(value):
@@ -625,6 +645,8 @@ def load_app_settings():
     settings['download_playlist'] = normalize_bool(settings.get('download_playlist'))
     settings['max_files'] = sanitize_max_files(settings.get('max_files'))
     settings['auto_catch_direct_links'] = normalize_bool(settings.get('auto_catch_direct_links', True))
+    consent_val = settings.get('ffmpeg_auto_download_consent')
+    settings['ffmpeg_auto_download_consent'] = consent_val if consent_val in ('allow', 'later') else None
     return settings
 
 app_settings = load_app_settings()
@@ -689,7 +711,8 @@ def show_loading(message="Loading..."):
         loading_label.config(text=message)
         update_loading_animation()
         return loading_label
-    except:
+    except Exception as exc:
+        log_swallowed("ui.show_loading", exc)
         return None
 
 def hide_loading(label=None):
@@ -701,8 +724,8 @@ def hide_loading(label=None):
         elif loading_label:
             loading_label.place_forget()
         loading_label = None
-    except:
-        pass
+    except Exception as exc:
+        log_swallowed("ui.hide_loading", exc)
 
 def create_progress_hook():
     """Create a progress hook for yt-dlp."""
@@ -1044,6 +1067,56 @@ def is_packaged_runtime():
     if globals().get('__compiled__') is not None:
         return True
     return executable_name.endswith('.exe')
+
+
+def runtime_kind() -> str:
+    """Return 'msix', 'exe', or 'source' so Store builds never run NSIS self-updates."""
+    if _is_msix_packaged():
+        return "msix"
+    if is_packaged_runtime():
+        return "exe"
+    return "source"
+
+
+_SINGLE_INSTANCE_MUTEX = None
+
+
+def _acquire_single_instance_or_focus() -> bool:
+    """Ensure only one Media Downloader instance runs; focus existing window if already running."""
+    global _SINGLE_INSTANCE_MUTEX
+    if not IS_WINDOWS:
+        return True
+    try:
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.windll.user32
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.GetLastError.argtypes = []
+        kernel32.GetLastError.restype = wintypes.DWORD
+
+        mutex = kernel32.CreateMutexW(None, False, "Local\\AnsNewTech.MediaDownloader.SingleInstance")
+        if mutex:
+            _SINGLE_INSTANCE_MUTEX = mutex
+            if int(kernel32.GetLastError()) == 183:  # ERROR_ALREADY_EXISTS
+                try:
+                    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+                    user32.FindWindowW.restype = wintypes.HWND
+                    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+                    user32.ShowWindow.restype = wintypes.BOOL
+                    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+                    user32.SetForegroundWindow.restype = wintypes.BOOL
+                    hwnd = user32.FindWindowW(None, "Media Downloader")
+                    if hwnd:
+                        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                        user32.SetForegroundWindow(hwnd)
+                except Exception:
+                    pass
+                return False
+    except Exception:
+        pass
+    return True
 
 def get_update_headers():
     """Common headers for GitHub release requests."""
@@ -2634,7 +2707,6 @@ def on_playlist_toggle():
 
 def update_quality_settings(quality_type, value):
     """Update quality settings and log the change."""
-    global quality_settings
     if quality_type in quality_settings:
         quality_settings[quality_type] = value
         log(f"Updated {quality_type} to: {value}")
@@ -4626,7 +4698,6 @@ def threaded_download(is_audio):
 
 def should_check_for_updates():
     """Determine if we should check for updates (once per day)."""
-    global FORCE_UPDATE_CHECK
     try:
         debug_log("Checking if update check is needed.")
         
@@ -4662,8 +4733,8 @@ def update_check_timestamp():
         if ".." in check_file.parts:
             raise ValueError("Update check file path contains traversal segments")
         check_file.write_text(str(time.time()), encoding="utf-8")
-    except:
-        pass
+    except Exception as exc:
+        log_swallowed("update.write_timestamp", exc)
 
 def app_update_log(message):
     """Always show app update activity in the main log."""
@@ -4697,8 +4768,9 @@ def build_background_update_script(installer_path):
     current_pid = os.getpid()
     current_executable = Path(sys.executable).resolve()
 
-    script_contents = "\n".join([
+    script_contents = "\r\n".join([
         "@echo off",
+        "chcp 65001 >NUL",
         "setlocal",
         f'set "APP_PID={current_pid}"',
         f'set "INSTALLER={installer_path}"',
@@ -4717,7 +4789,7 @@ def build_background_update_script(installer_path):
         'if exist "%TARGET_EXE%" start "" "%TARGET_EXE%"',
         'del "%INSTALLER%" >NUL 2>&1',
         'del "%~f0" >NUL 2>&1',
-    ]) + "\n"
+    ]) + "\r\n"
     script_path.write_text(script_contents, encoding="utf-8")
     return script_path
 
@@ -5129,6 +5201,19 @@ def schedule_install_and_exit(installer_path):
 
 def apply_available_update(user_initiated=True):
     """Apply the latest checked release from the Update System window."""
+    if runtime_kind() == "msix":
+        refresh_update_system_ui(
+            status="Updates for this Microsoft Store build are delivered automatically by Microsoft Store.",
+            apply_enabled=False,
+        )
+        if user_initiated:
+            messagebox.showinfo(
+                "Microsoft Store Updates",
+                "This app was installed from Microsoft Store.\n\n"
+                "Updates are delivered automatically by Microsoft Store — no manual installer is needed.",
+            )
+        return False
+
     if _update_system_state.get("applying"):
         return False
     info = _update_system_state.get("release_info") or {}
@@ -5139,7 +5224,7 @@ def apply_available_update(user_initiated=True):
     def worker():
         _update_system_state["applying"] = True
         try:
-            if is_packaged_runtime():
+            if runtime_kind() == "exe":
                 download_and_install_update(info.get("release"), user_initiated=user_initiated)
             else:
                 if not check_and_apply_source_git_update(user_initiated=True):
@@ -5159,6 +5244,8 @@ def apply_available_update(user_initiated=True):
 
 def download_and_install_update(release, user_initiated=False):
     """Download the packaged installer in the background and restart when idle."""
+    if runtime_kind() != "exe":
+        return False
     succeeded = False
     try:
         if isinstance(release, str):
@@ -5434,10 +5521,10 @@ def run_pip_library_sync(force_update=False, user_initiated=False):
 
         if updated or repaired:
             parts = []
-            for item in updated:
-                parts.append(f"{item['pip']} {item.get('from') or '?'} -> {item.get('to')}")
-            for item in repaired:
-                parts.append(f"{item['pip']} restored to {item.get('to') or 'previous version'}")
+            for entry in updated:
+                parts.append(f"{entry['pip']} {entry.get('from') or '?'} -> {entry.get('to')}")
+            for entry in repaired:
+                parts.append(f"{entry['pip']} restored to {entry.get('to') or 'previous version'}")
             set_status_threadsafe("Libraries updated" if updated else "Library update rolled back")
             app_update_log("Library sync: " + ", ".join(parts))
             if user_initiated:
@@ -5657,8 +5744,10 @@ def open_ffmpeg_settings(parent=None):
                 ffmpeg_log(f"FFmpeg configured from winget: {resolved_ffmpeg}")
                 ui_queue.put(lambda: refresh_status("FFmpeg is ready."))
             except Exception as exc:
-                ui_queue.put(lambda: refresh_status(str(exc).split("\n", 1)[0]))
-                ui_queue.put(lambda: messagebox.showerror("FFmpeg", str(exc), parent=win))
+                err_msg = str(exc)
+                first_line = err_msg.split("\n", 1)[0]
+                ui_queue.put(lambda m=first_line: refresh_status(m))
+                ui_queue.put(lambda m=err_msg: messagebox.showerror("FFmpeg", m, parent=win))
             finally:
                 end_dep_job("ffmpeg")
 
@@ -6055,7 +6144,6 @@ def open_settings_window(parent=None):
 
     try:
         from desktop_tools.app.ui.lingolearn_app import (
-            get_lingolearn_controller,
             load_lingolearn_settings,
         )
         _ll_initial = bool(load_lingolearn_settings().get("enabled", True))
@@ -6641,7 +6729,8 @@ def log(message, show_console=True):
             last_visible_log_message = normalized_message
         else:
             early_log_queue.put(normalized_message)
-    except:
+    except Exception as exc:
+        log_swallowed("ui.log", exc)
         if DEBUG_MODE:
             print(f"[Yamin Downloader] {normalized_message}")  # Fallback to console output
 
@@ -6713,8 +6802,8 @@ try:
     logo_label = tk.Label(header_frame, image=logo_photo, bg=THEME['bg'])
     logo_label.image = logo_photo
     logo_label.pack(side='left', padx=(0, 10))
-except:
-    pass
+except Exception as exc:
+    log_swallowed("ui.header_logo", exc)
 
 title_label = tk.Label(
     header_frame,
@@ -6744,25 +6833,83 @@ internet_status_label = tk.Label(
 )
 internet_status_label.pack(side='right', padx=(10, 0), pady=(10, 0))
 
+_internet_check_job = None
+_internet_check_in_flight = False
+_internet_backoff_steps_ms = (15000, 30000, 60000, 300000)
+_internet_backoff_index = 0
+_internet_last_state = None
+_internet_last_focus_trigger = 0.0
+
 def _apply_internet_status(connected):
+    global _internet_backoff_index, _internet_last_state, _internet_check_in_flight
+    _internet_check_in_flight = False
     if connected:
         internet_status_var.set("Network: online")
         internet_status_label.config(fg='#16A34A')
     else:
         internet_status_var.set("Network: offline")
         internet_status_label.config(fg=THEME['error'])
+    if _internet_last_state is not None and _internet_last_state == connected:
+        _internet_backoff_index = min(_internet_backoff_index + 1, len(_internet_backoff_steps_ms) - 1)
+    else:
+        _internet_backoff_index = 0
+    _internet_last_state = connected
+    _schedule_next_internet_check()
 
-def schedule_internet_status_check():
-    """Check internet in background and refresh header status."""
-    internet_status_var.set("Network: checking...")
-    internet_status_label.config(fg=THEME['gray'])
+def _schedule_next_internet_check():
+    global _internet_check_job
+    if _internet_check_job is not None:
+        try:
+            root.after_cancel(_internet_check_job)
+        except Exception:
+            pass
+        _internet_check_job = None
+    delay_ms = _internet_backoff_steps_ms[_internet_backoff_index]
+    _internet_check_job = root.after(delay_ms, schedule_internet_status_check)
+
+def _is_window_active_for_probes():
+    try:
+        return bool(root.winfo_viewable()) and root.state() != "iconic"
+    except Exception:
+        return False
+
+def trigger_internet_status_check(reset_backoff=True):
+    """Run an on-demand internet check (e.g. on focus regain or before a download)."""
+    global _internet_backoff_index
+    if reset_backoff:
+        _internet_backoff_index = 0
+    schedule_internet_status_check(force=True)
+
+def schedule_internet_status_check(force=False):
+    """Check internet in background with visibility gating and exponential backoff."""
+    global _internet_check_job, _internet_check_in_flight
+    _internet_check_job = None
+    if not force and not _is_window_active_for_probes():
+        _schedule_next_internet_check()
+        return
+    if _internet_check_in_flight:
+        return
+    _internet_check_in_flight = True
+    if _internet_last_state is None:
+        internet_status_var.set("Network: checking...")
+        internet_status_label.config(fg=THEME['gray'])
+
     def _worker():
         connected = check_internet_connection()
         ui_queue.put(lambda c=connected: _apply_internet_status(c))
-    threading.Thread(target=_worker, daemon=True).start()
-    root.after(12000, schedule_internet_status_check)
 
-schedule_internet_status_check()
+    threading.Thread(target=_worker, daemon=True).start()
+
+def _on_root_focus_in_network(_event=None):
+    global _internet_last_focus_trigger
+    now = time.monotonic()
+    if now - _internet_last_focus_trigger < 15.0:
+        return
+    _internet_last_focus_trigger = now
+    trigger_internet_status_check(reset_backoff=True)
+
+root.bind("<FocusIn>", _on_root_focus_in_network, add="+")
+schedule_internet_status_check(force=True)
 
 # Main Content Frame
 main_frame = tk.Frame(main_container, bg=THEME['bg'])
@@ -6924,7 +7071,7 @@ def _stop_url_preview_spinner():
         pass
 
 def _start_url_preview_spinner():
-    global url_preview_spinner_job, url_preview_spinner_index
+    global url_preview_spinner_index
     _stop_url_preview_spinner()
     url_preview_spinner_index = 0
 
@@ -6991,7 +7138,44 @@ def _clear_url_preview(request_id, url_snapshot):
     url_preview_text_var.set("No metadata available for this URL.")
     url_preview_thumb_label.configure(image="", text="")
 
-def _fetch_url_preview_worker(url, request_id):
+def _apply_url_preview_blocked(request_id):
+    global url_preview_visible, url_preview_image
+    if request_id != url_preview_request_id:
+        return
+    _stop_url_preview_spinner()
+    if not url_preview_visible:
+        url_preview_frame.grid()
+        url_preview_visible = True
+    url_preview_text_var.set("Enter a valid public URL to preview metadata.")
+    url_preview_thumb_label.configure(image="", text="")
+    url_preview_image = None
+
+
+def format_byte_size(num_bytes: int) -> str:
+    """Format a byte count into a concise human-readable string (e.g. '12.4 MB')."""
+    size = float(max(0, int(num_bytes)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024.0 or unit == "TB":
+            return f"{int(size)} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024.0
+    return f"{size:.1f} TB"
+
+
+def _fetch_url_preview_worker(url, request_id, cancel_event=None):
+    # P2-2: Validate URL before opening any socket (blocks localhost, private LAN, cloud metadata)
+    try:
+        from desktop_tools.shared.url_guard import URLBlockedError, validate_http_url
+        from desktop_tools.shared.direct_download import open_validated_stream
+        validate_http_url(url)
+    except URLBlockedError:
+        ui_queue.put(lambda rid=request_id: _apply_url_preview_blocked(rid))
+        return
+    except Exception:
+        pass
+
+    if cancel_event is not None and cancel_event.is_set():
+        return
+
     info = None
     ydl_opts = {
         'quiet': True,
@@ -7005,6 +7189,9 @@ def _fetch_url_preview_worker(url, request_id):
     except Exception:
         info = None
 
+    if cancel_event is not None and cancel_event.is_set():
+        return
+
     # Fallback for direct file URLs when yt-dlp metadata is unavailable.
     if not info:
         try:
@@ -7013,15 +7200,32 @@ def _fetch_url_preview_worker(url, request_id):
                 direct_title = unquote(direct_title)
 
             headers = {}
+            head_response = None
+            get_response = None
             try:
-                head_response = requests.head(url, timeout=8, allow_redirects=True)
-                headers = dict(head_response.headers or {})
-                if head_response.status_code >= 400:
-                    get_response = requests.get(url, timeout=8, allow_redirects=True, stream=True)
-                    headers = dict(get_response.headers or {})
-                    get_response.close()
+                head_response = open_validated_stream(url, method="HEAD", timeout=8)
+                if head_response is not None:
+                    headers = dict(head_response.headers or {})
+                    if head_response.status_code >= 400:
+                        get_response = open_validated_stream(url, method="GET", timeout=8)
+                        if get_response is not None:
+                            headers = dict(get_response.headers or {})
+            except URLBlockedError:
+                ui_queue.put(lambda rid=request_id: _apply_url_preview_blocked(rid))
+                return
             except Exception:
                 headers = {}
+            finally:
+                if head_response is not None:
+                    try:
+                        head_response.close()
+                    except Exception:
+                        pass
+                if get_response is not None:
+                    try:
+                        get_response.close()
+                    except Exception:
+                        pass
 
             content_type = (headers.get("Content-Type") or "").split(";")[0].strip()
             content_length_raw = headers.get("Content-Length") or ""
@@ -7029,7 +7233,7 @@ def _fetch_url_preview_worker(url, request_id):
             try:
                 size_bytes = int(content_length_raw)
                 if size_bytes > 0:
-                    size_text = humanize.naturalsize(size_bytes, binary=True)
+                    size_text = format_byte_size(size_bytes)
             except Exception:
                 size_text = ""
 
@@ -7125,8 +7329,49 @@ def _fetch_url_preview_worker(url, request_id):
         _apply_url_preview_result(rid, preview_url, t, u, d, s, img)
     )
 
+_url_preview_queue = queue.Queue(maxsize=1)
+_url_preview_cancel_event = threading.Event()
+_url_preview_worker_lock = threading.Lock()
+_url_preview_worker_thread = None
+
+
+def _url_preview_worker_loop():
+    """Single-flight background worker that drains the latest URL preview request."""
+    while True:
+        item = _url_preview_queue.get()
+        if item is None:
+            return
+        url, request_id, cancel_tok = item
+        try:
+            _fetch_url_preview_worker(url, request_id, cancel_event=cancel_tok)
+        except Exception:
+            ui_queue.put(lambda rid=request_id, u=url: _clear_url_preview(rid, u))
+
+
+def _enqueue_url_preview(url, request_id):
+    """Cancel any in-flight preview and enqueue only the newest request."""
+    global _url_preview_cancel_event, _url_preview_worker_thread
+    with _url_preview_worker_lock:
+        _url_preview_cancel_event.set()
+        new_cancel = threading.Event()
+        _url_preview_cancel_event = new_cancel
+        try:
+            while True:
+                _url_preview_queue.get_nowait()
+        except queue.Empty:
+            pass
+        _url_preview_queue.put_nowait((url, request_id, new_cancel))
+        if _url_preview_worker_thread is None or not _url_preview_worker_thread.is_alive():
+            _url_preview_worker_thread = threading.Thread(
+                target=_url_preview_worker_loop,
+                name="url-preview-worker",
+                daemon=True,
+            )
+            _url_preview_worker_thread.start()
+
+
 def schedule_url_preview_refresh():
-    global url_preview_job, url_preview_request_id, url_preview_visible, url_preview_image
+    global url_preview_job
     if 'url_entry' not in globals():
         return
 
@@ -7142,6 +7387,7 @@ def schedule_url_preview_refresh():
         url_preview_job = None
         url = url_entry.get().strip()
         if not url:
+            _url_preview_cancel_event.set()
             if url_preview_visible:
                 url_preview_frame.grid_remove()
                 url_preview_visible = False
@@ -7154,6 +7400,7 @@ def schedule_url_preview_refresh():
             url_preview_frame.grid()
             url_preview_visible = True
         if not _is_previewable_url(url):
+            _url_preview_cancel_event.set()
             _stop_url_preview_spinner()
             url_preview_text_var.set("Enter a valid URL to preview metadata.")
             url_preview_thumb_label.configure(image="", text="")
@@ -7165,17 +7412,159 @@ def schedule_url_preview_refresh():
         _start_url_preview_spinner()
         url_preview_request_id += 1
         request_id = url_preview_request_id
-        threading.Thread(target=_fetch_url_preview_worker, args=(url, request_id), daemon=True).start()
+        _enqueue_url_preview(url, request_id)
 
-    url_preview_job = root.after(450, _run_preview)
+    url_preview_job = root.after(700, _run_preview)
 
 # Process any early logs
 process_early_logs()
 
 # Initialize FFmpeg automatically when the GUI opens
+def _prompt_ffmpeg_first_launch_consent():
+    """Ask once before downloading ~100 MB FFmpeg bundle on a clean install."""
+    try:
+        if not root.winfo_exists() or not root.winfo_viewable():
+            return
+    except Exception:
+        return
+    dialog = tk.Toplevel(root)
+    dialog.title("FFmpeg Setup")
+    dialog.configure(bg=THEME['bg'])
+    dialog.resizable(False, False)
+    dialog.transient(root)
+    apply_window_icon(dialog)
+
+    body = tk.Frame(dialog, bg=THEME['bg'], padx=20, pady=18)
+    body.pack(fill="both", expand=True)
+
+    tk.Label(
+        body,
+        text="FFmpeg is needed for merging HD video/audio and media conversion.",
+        font=('Segoe UI', 10, 'bold'),
+        bg=THEME['bg'],
+        fg=THEME['fg'],
+        wraplength=420,
+        justify='left',
+    ).pack(anchor="w")
+
+    tk.Label(
+        body,
+        text=(
+            "FFmpeg was not detected on this PC. Would you like Media Downloader to "
+            "download and verify the official FFmpeg build (~100 MB) in the background, "
+            "locate an existing ffmpeg.exe, or skip for now?"
+        ),
+        font=('Segoe UI', 9),
+        bg=THEME['bg'],
+        fg=THEME['gray'],
+        wraplength=420,
+        justify='left',
+    ).pack(anchor="w", pady=(8, 16))
+
+    btn_row = tk.Frame(body, bg=THEME['bg'])
+    btn_row.pack(fill="x")
+
+    def _choose_download():
+        app_settings['ffmpeg_auto_download_consent'] = 'allow'
+        save_app_settings()
+        dialog.destroy()
+        start_ffmpeg_background_sync(force_update=False, user_initiated=True)
+
+    def _choose_later():
+        app_settings['ffmpeg_auto_download_consent'] = 'later'
+        save_app_settings()
+        dialog.destroy()
+        set_status_threadsafe("Ready to download (FFmpeg skipped for now)")
+        ffmpeg_log("FFmpeg auto-download deferred by user.")
+
+    def _choose_locate():
+        dialog.destroy()
+        selected = filedialog.askopenfilename(
+            parent=root,
+            title="Locate ffmpeg.exe",
+            filetypes=[("FFmpeg executable", "ffmpeg.exe"), ("All files", "*.*")],
+        )
+        if not selected:
+            return
+        try:
+            ff_path = Path(selected)
+            fp_candidate = ff_path.with_name("ffprobe.exe")
+            fp_path = fp_candidate if fp_candidate.exists() else ff_path
+            set_custom_ffmpeg_paths(str(ff_path), str(fp_path))
+            apply_ffmpeg_runtime_paths(str(ff_path), str(fp_path))
+            app_settings['ffmpeg_auto_download_consent'] = 'allow'
+            save_app_settings()
+            ffmpeg_log(f"Custom FFmpeg configured: {ff_path}")
+            set_status_threadsafe("Ready to download")
+        except Exception as exc:
+            messagebox.showerror("FFmpeg", f"Could not use selected FFmpeg:\n{exc}")
+
+    tk.Button(
+        btn_row,
+        text="Download Now (~100 MB)",
+        command=_choose_download,
+        bg=THEME.get('primary', '#2196F3'),
+        activebackground=THEME.get('primary_hover', '#1976D2'),
+        fg='#FFFFFF',
+        activeforeground='#FFFFFF',
+        relief='flat',
+        padx=12,
+        pady=6,
+        font=('Segoe UI', 9, 'bold'),
+        cursor='hand2',
+    ).pack(side="left", padx=(0, 8))
+
+    tk.Button(
+        btn_row,
+        text="Locate Existing",
+        command=_choose_locate,
+        bg=THEME['light_gray'],
+        activebackground=THEME['border'],
+        fg=THEME['fg'],
+        relief='flat',
+        padx=12,
+        pady=6,
+        font=('Segoe UI', 9),
+        cursor='hand2',
+    ).pack(side="left", padx=(0, 8))
+
+    tk.Button(
+        btn_row,
+        text="Later",
+        command=_choose_later,
+        bg=THEME['light_gray'],
+        activebackground=THEME['border'],
+        fg=THEME['fg'],
+        relief='flat',
+        padx=12,
+        pady=6,
+        font=('Segoe UI', 9),
+        cursor='hand2',
+    ).pack(side="right")
+
+    dialog.protocol("WM_DELETE_WINDOW", _choose_later)
+    dialog.geometry("470x210")
+    center_window(dialog, root)
+
+
 def initialize_ffmpeg():
-    """Kick off automatic FFmpeg preparation when the GUI opens."""
-    start_ffmpeg_background_sync(force_update=False, user_initiated=False)
+    """Kick off automatic FFmpeg preparation when the GUI opens, asking before first-time ~100 MB download."""
+    existing_ffmpeg, existing_ffprobe = find_existing_ffmpeg(
+        extra_paths=[APP_DIR / "ffmpeg" / "ffmpeg.exe"]
+    )
+    if existing_ffmpeg and existing_ffprobe:
+        apply_ffmpeg_runtime_paths(existing_ffmpeg, existing_ffprobe)
+        start_ffmpeg_background_sync(force_update=False, user_initiated=False)
+        return
+
+    consent = app_settings.get('ffmpeg_auto_download_consent')
+    if consent == 'allow':
+        start_ffmpeg_background_sync(force_update=False, user_initiated=False)
+    elif consent == 'later':
+        ffmpeg_log("FFmpeg not installed; skipping automatic download per user preference.")
+        set_status_threadsafe("Ready to download")
+    else:
+        root.after(1200, _prompt_ffmpeg_first_launch_consent)
 
 def verify_output_directories():
     """Ensure the download folder exists (created only when missing).
@@ -7928,7 +8317,7 @@ def process_queue():
 
 def create_loading_icon():
     """Create a loading GIF animation."""
-    global loading_gif, loading_label
+    global loading_gif
     try:
         # Create a simple loading animation
         frames = []
@@ -7945,7 +8334,8 @@ def create_loading_icon():
                       duration=100, loop=0, transparency=0)
         loading_gif = Image.open(output)
         return loading_gif
-    except:
+    except Exception as exc:
+        log_swallowed("ui.create_loading_icon", exc)
         return None
 
 def update_loading_animation():
@@ -7957,8 +8347,8 @@ def update_loading_animation():
             loading_label.configure(image=photo)
             loading_label.image = photo
             root.after(100, update_loading_animation)
-        except:
-            pass
+        except Exception as exc:
+            log_swallowed("ui.update_loading_animation", exc)
 
 # Add global variable for download cancellation and yt-dlp instance
 download_cancelled = False
@@ -8010,7 +8400,7 @@ def cancel_download():
 
 def download_media(is_audio, url=None):
     """Download media from the provided URL."""
-    global ffmpeg_path, ffprobe_path, download_cancelled, ydl_instance
+    global ffmpeg_path, download_cancelled, ydl_instance
     download_cancelled = False  # Reset cancellation flag
     cancel_event.clear()
     ydl_instance = None  # Reset yt-dlp instance
@@ -8021,6 +8411,16 @@ def download_media(is_audio, url=None):
         # Verify output directories exist
         if not verify_output_directories():
             messagebox.showerror("Error", "Failed to create output directories. Check permissions and disk space.")
+            hide_loading()
+            update_progress(0, "Ready to download")
+            return
+
+        # Preflight disk-space check (500 MB minimum headroom before starting yt-dlp)
+        try:
+            check_disk_space_for_download(downloads_path, expected_bytes=0)
+        except DirectDownloadError as space_exc:
+            log(f"Download aborted: {space_exc}")
+            messagebox.showerror("Insufficient Disk Space", str(space_exc))
             hide_loading()
             update_progress(0, "Ready to download")
             return
@@ -8246,7 +8646,7 @@ def download_media(is_audio, url=None):
                 print(f"Output template: {output_template}")
                 
                 # Check that output directory exists and is writable
-                print(f"Checking output directory...")
+                print("Checking output directory...")
                 if not output_path.exists():
                     print(f"Creating output directory: {output_path}")
                     output_path.mkdir(parents=True, exist_ok=True)
@@ -8270,7 +8670,7 @@ def download_media(is_audio, url=None):
                     print("yt-dlp download function completed")
                 except Exception as primary_error:
                     # If the primary method failed, try a fallback with simpler options
-                    print(f"\n=== PRIMARY DOWNLOAD FAILED, TRYING FALLBACK ===")
+                    print("\n=== PRIMARY DOWNLOAD FAILED, TRYING FALLBACK ===")
                     print(f"Primary error: {str(primary_error)}")
                     
                     # Create simpler fallback options
@@ -8303,7 +8703,7 @@ def download_media(is_audio, url=None):
                 
             except yt_dlp.utils.DownloadError as download_error:
                 error_str = str(download_error)
-                print(f"\n=== DOWNLOAD ERROR DETAILS ===")
+                print("\n=== DOWNLOAD ERROR DETAILS ===")
                 print(f"Error: {error_str}")
                 print(f"Error type: {type(download_error).__name__}")
                 
@@ -8441,7 +8841,7 @@ def download_media(is_audio, url=None):
 def is_supported_url(url):
     try:
         return validators.url(url) and not get_disabled_domain_match(url)
-    except:
+    except Exception:
         return False
 
 def remember_clipboard_url(url):
@@ -8600,6 +9000,12 @@ root.after_idle(lambda: center_window(root))
 
 # Main loop
 if __name__ == "__main__":
+    if not _acquire_single_instance_or_focus():
+        try:
+            root.destroy()
+        except Exception:
+            pass
+        sys.exit(0)
     try:
         # Check for updates on startup in the background
         start_app_update_check(user_initiated=False)

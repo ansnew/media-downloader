@@ -46,7 +46,6 @@ def check_state_round_trip() -> None:
     from desktop_tools.shared import pip_updater
 
     original = pip_updater.read_state()
-    probe = dict(original)
     try:
         pip_updater.record_package_state("_check_probe", current="0.0.0", status="pending")
         state = pip_updater.read_state()

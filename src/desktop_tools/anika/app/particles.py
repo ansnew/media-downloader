@@ -125,7 +125,7 @@ class Particle:
             g = min(255, int(hex_color[3:5], 16) + 60)
             b = min(255, int(hex_color[5:7], 16) + 60)
             return f"#{r:02x}{g:02x}{b:02x}"
-        except:
+        except Exception:
             return hex_color
 
     def update(self):
@@ -213,7 +213,7 @@ class Particle:
         if self.canvas_id:
             try:
                 self.canvas.delete(self.canvas_id)
-            except:
+            except Exception:
                 pass
             self.canvas_id = None
 

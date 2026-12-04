@@ -24,6 +24,7 @@ RELEASE_HOSTS = frozenset({
     "objects.githubusercontent.com",
     "raw.githubusercontent.com",
     "release-assets.githubusercontent.com",
+    "www.gyan.dev",
 })
 
 _BLOCKED_HOSTNAMES = {"localhost"}

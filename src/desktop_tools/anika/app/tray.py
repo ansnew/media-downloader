@@ -124,5 +124,5 @@ class TrayIcon:
         if self._icon:
             try:
                 self._icon.stop()
-            except:
+            except Exception:
                 pass

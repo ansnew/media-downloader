@@ -16,21 +16,62 @@ import requests
 
 from desktop_tools.shared.url_guard import URLBlockedError, validate_http_url
 
+MIN_FALLBACK_FREE_BYTES = 500 * 1024 * 1024  # 500 MB minimum when size is unknown
 
-def open_validated_stream(url, headers=None, max_hops=5, allowed_hosts=None):
-    """Open a download stream while validating every redirect hop.
+
+def _format_space_bytes(num_bytes: int) -> str:
+    value = float(max(0, int(num_bytes)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024.0 or unit == "TB":
+            return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{value:.1f} TB"
+
+
+def check_disk_space_for_download(target_dir: Path | str, expected_bytes: int = 0) -> None:
+    """Verify sufficient free disk space before writing download bytes.
+
+    Requires ``expected_bytes * 1.1`` when ``expected_bytes > 0`` (10% headroom),
+    or at least ``MIN_FALLBACK_FREE_BYTES`` (500 MB) when the size is unknown.
+    Raises ``DirectDownloadError`` naming the destination folder and shortfall.
+    """
+    folder = Path(target_dir)
+    probe_path = folder
+    while not probe_path.exists() and probe_path.parent != probe_path:
+        probe_path = probe_path.parent
+    try:
+        usage = shutil.disk_usage(probe_path)
+    except OSError:
+        return  # Do not block downloads if OS cannot report disk usage
+
+    expected = max(0, int(expected_bytes or 0))
+    required = int(expected * 1.1) if expected > 0 else MIN_FALLBACK_FREE_BYTES
+    if usage.free < required:
+        shortfall = required - usage.free
+        raise DirectDownloadError(
+            f"Not enough free disk space in '{folder}'. "
+            f"Available: {_format_space_bytes(usage.free)}, "
+            f"Required: {_format_space_bytes(required)} "
+            f"(short by {_format_space_bytes(shortfall)})."
+        )
+
+
+def open_validated_stream(url, headers=None, max_hops=5, allowed_hosts=None, *, method="GET", timeout=30):
+    """Open a download or probe stream while validating every redirect hop.
 
     Manual redirect following keeps each hop validated (scheme, host,
     resolved public IP) and never lets requests follow a redirect into an
     unvalidated target.
     """
     current = str(url)
+    req_method = str(method or "GET").upper()
     for _hop in range(max_hops):
         current = validate_http_url(current, allowed_hosts=allowed_hosts)
-        response = requests.get(
+        response = requests.request(
+            req_method,
             current,
-            stream=True,
-            timeout=30,
+            stream=(req_method != "HEAD"),
+            timeout=timeout,
             headers=headers,
             allow_redirects=False,
         )
@@ -149,24 +190,33 @@ def unique_path(path: Path) -> Path:
 
 
 def probe_direct_download(url: str, timeout: int = 15) -> DirectDownloadProbe:
-    """Inspect a URL and determine whether it looks like a direct file download."""
-    session = requests.Session()
+    """Inspect a URL and determine whether it looks like a direct file download.
+
+    Validates the URL and every redirect hop BEFORE opening any socket (SSRF guard).
+    """
     response = None
     final_url = url
 
     try:
+        # Validate upfront before any network call
+        validate_http_url(url)
         try:
-            response = session.head(url, allow_redirects=True, timeout=timeout)
-            final_url = response.url or url
-            headers = {k.lower(): v for k, v in response.headers.items()}
-            if response.status_code >= 400 or not looks_like_direct_file(final_url, headers):
-                response.close()
-                response = None
+            response = open_validated_stream(url, method="HEAD", timeout=timeout)
+            if response is not None:
+                final_url = response.url or url
+                headers = {k.lower(): v for k, v in response.headers.items()}
+                if response.status_code >= 400 or not looks_like_direct_file(final_url, headers):
+                    response.close()
+                    response = None
+        except URLBlockedError:
+            raise
         except requests.RequestException:
             response = None
 
         if response is None:
-            response = session.get(url, allow_redirects=True, timeout=timeout, stream=True)
+            response = open_validated_stream(url, method="GET", timeout=timeout)
+            if response is None:
+                raise DirectDownloadError("Too many redirects while probing direct link.")
             final_url = response.url or url
             headers = {k.lower(): v for k, v in response.headers.items()}
         else:
@@ -192,12 +242,13 @@ def probe_direct_download(url: str, timeout: int = 15) -> DirectDownloadProbe:
             total_size=total_size,
             supports_resume=supports_resume,
         )
+    except URLBlockedError as exc:
+        raise DirectDownloadError(f"Blocked URL: {exc}") from exc
     except requests.RequestException as exc:
         raise DirectDownloadError(f"Network error probing direct link: {exc}") from exc
     finally:
         if response is not None:
             response.close()
-        session.close()
 
 
 class DirectDownloadTask:
@@ -375,6 +426,16 @@ class DirectDownloadTask:
             total_size = resume_offset + server_size if server_size else probe.total_size
             self.total_size = total_size
             self.downloaded_bytes = resume_offset
+
+            remaining_bytes = max(0, total_size - resume_offset) if total_size else 0
+            try:
+                check_disk_space_for_download(self.output_dir, expected_bytes=remaining_bytes)
+            except DirectDownloadError as space_exc:
+                response.close()
+                self._log(f"Download aborted: {space_exc}")
+                self._set_state("failed")
+                self.error_message = str(space_exc)
+                return False
 
             self._write_resume_metadata(
                 {

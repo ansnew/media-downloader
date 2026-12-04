@@ -33,7 +33,7 @@ DEFAULT_APP_FLAGS = {
         "record_finish": "Ctrl+Shift+S",
     },
     "versions": {
-        "media_downloader": "4.2.3",
+        "media_downloader": "4.2.4",
     },
     "paths": {
         "download_root_dirname": "AnsNewTech Downloads",
@@ -164,15 +164,37 @@ def get_version_setting(key: str, default: str) -> str:
     return default
 
 
+def _as_int(value, default: int, lo: int, hi: int = 10_000_000) -> int:
+    """Safely coerce a runtime flag to a clamped int, falling back to default on bad input."""
+    try:
+        if isinstance(value, bool) or value is None:
+            return default
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, parsed))
+
+
+def _as_float(value, default: float, lo: float, hi: float) -> float:
+    """Safely coerce a runtime flag to a clamped float, falling back to default on bad input."""
+    try:
+        if isinstance(value, bool) or value is None:
+            return default
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, parsed))
+
+
 APP_FLAGS = load_app_flags()
 DEBUG_MODE = bool(APP_FLAGS.get("debug_logging", False))
-UI_QUEUE_POLL_MS = max(50, int(APP_FLAGS.get("ui_queue_poll_ms", 150)))
-CLIPBOARD_POLL_MS_ACTIVE = max(250, int(APP_FLAGS.get("clipboard_poll_ms_active", 1200)))
-CLIPBOARD_POLL_MS_BACKGROUND = max(500, int(APP_FLAGS.get("clipboard_poll_ms_background", 2500)))
-CLIPBOARD_RECENT_LIMIT = max(1, int(APP_FLAGS.get("clipboard_recent_limit", 10)))
-PROGRESS_LOG_MIN_INTERVAL_MS = max(250, int(APP_FLAGS.get("progress_log_min_interval_ms", 1500)))
-PROGRESS_UI_MIN_INTERVAL_MS = max(100, int(APP_FLAGS.get("progress_ui_min_interval_ms", 250)))
-MAX_LOG_LINES = max(50, int(APP_FLAGS.get("max_log_lines", 400)))
+UI_QUEUE_POLL_MS = _as_int(APP_FLAGS.get("ui_queue_poll_ms"), 150, 50, 5000)
+CLIPBOARD_POLL_MS_ACTIVE = _as_int(APP_FLAGS.get("clipboard_poll_ms_active"), 1200, 250, 60000)
+CLIPBOARD_POLL_MS_BACKGROUND = _as_int(APP_FLAGS.get("clipboard_poll_ms_background"), 2500, 500, 120000)
+CLIPBOARD_RECENT_LIMIT = _as_int(APP_FLAGS.get("clipboard_recent_limit"), 1, 1, 100)
+PROGRESS_LOG_MIN_INTERVAL_MS = _as_int(APP_FLAGS.get("progress_log_min_interval_ms"), 1500, 250, 60000)
+PROGRESS_UI_MIN_INTERVAL_MS = _as_int(APP_FLAGS.get("progress_ui_min_interval_ms"), 250, 100, 10000)
+MAX_LOG_LINES = _as_int(APP_FLAGS.get("max_log_lines"), 400, 50, 50000)
 DISABLED_DOMAINS = compute_disabled_domains(APP_FLAGS)
 HOTKEY_CONVERTER = get_hotkey_combo(APP_FLAGS, "converter", "Ctrl+Shift+V")
 HOTKEY_DATA_RECOVERY = get_hotkey_combo(APP_FLAGS, "data_recovery", "Ctrl+Shift+D")
@@ -188,8 +210,8 @@ HOTKEY_ANIKA = get_hotkey_combo(
 HOTKEY_LINGOLEARN = get_hotkey_combo(APP_FLAGS, "lingolearn", "Ctrl+Shift+L")
 HOTKEY_RECORD_PAUSE = get_hotkey_combo(APP_FLAGS, "record_pause", "Ctrl+Shift+P")
 HOTKEY_RECORD_FINISH = get_hotkey_combo(APP_FLAGS, "record_finish", "Ctrl+Shift+S")
-APP_VERSION_MAIN = get_version_setting("media_downloader", "4.2.3")
+APP_VERSION_MAIN = get_version_setting("media_downloader", "4.2.4")
 DOWNLOAD_ROOT_DIRNAME = get_path_setting("download_root_dirname", "AnsNewTech Downloads")
 SCREEN_RECORDER_OUTPUT_DIRNAME = get_path_setting("screen_recorder_output_dirname", "YScreenRecorder")
-SCREENSHOT_DIM_ALPHA = float(get_ui_setting("screenshot_dim_alpha", 0.42))
+SCREENSHOT_DIM_ALPHA = _as_float(get_ui_setting("screenshot_dim_alpha", 0.42), 0.42, 0.05, 0.9)
 

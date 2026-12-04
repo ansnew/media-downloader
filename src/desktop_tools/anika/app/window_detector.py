@@ -61,9 +61,7 @@ class WindowDetector:
             try:
                 if not user32.IsWindowVisible(hwnd):
                     return True
-                # Skip minimized windows
-                placement = ctypes.create_string_buffer(44)
-                # Simple: check if iconic
+                # Skip minimized windows (check if iconic)
                 if user32.IsIconic(hwnd):
                     return True
 

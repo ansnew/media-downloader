@@ -143,7 +143,6 @@ def list_drives() -> list[DriveInfo]:
         kernel32 = ctypes.windll.kernel32
         buf = ctypes.create_unicode_buffer(512)
         length = kernel32.GetLogicalDriveStringsW(len(buf), buf)
-        raw = buf.value if length else ""
         # GetLogicalDriveStringsW returns NUL-separated strings
         drive_roots = [d for d in buf[:length].split("\x00") if d] if length else []
         drive_type_map = {

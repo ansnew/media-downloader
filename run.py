@@ -13,6 +13,10 @@ SRC_DIR = ROOT_DIR / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from desktop_tools.shared.crash_report import install_crash_hooks
+
+install_crash_hooks()
+
 
 def cleanup_legacy_app_build_dir() -> None:
     """Delete old in-app build artifacts once they are no longer locked."""

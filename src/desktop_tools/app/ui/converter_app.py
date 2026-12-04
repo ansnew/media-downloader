@@ -248,10 +248,11 @@ class ConverterApp(tk.Toplevel):
                 self.after(0, lambda: self._show_dep_banner("FFmpeg download failed. Install it, then retry."))
                 self._set_status_threadsafe(help_text)
         except Exception as exc:
+            err_msg = str(exc)
             self._ffmpeg_ready_event.clear()
             self.after(0, self.dep_progress.hide)
-            self.after(0, lambda: self._show_dep_banner(f"FFmpeg setup failed: {exc}"))
-            self._set_status_threadsafe(f"FFmpeg setup failed: {exc}")
+            self.after(0, lambda m=err_msg: self._show_dep_banner(f"FFmpeg setup failed: {m}"))
+            self._set_status_threadsafe(f"FFmpeg setup failed: {err_msg}")
 
     def _start_background_ffmpeg_prepare(self):
         with self._ffmpeg_prepare_lock:

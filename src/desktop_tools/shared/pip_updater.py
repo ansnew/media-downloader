@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -427,14 +428,21 @@ def update_packaged_ytdlp(log: LogFn = _noop_log) -> dict:
         log(f"[Lib Update] {pip_name}: blocked unexpected wheel host: {parsed_host}")
         return summary
 
-    log(f"[Lib Update] {pip_name}: downloading packaged wheel {previous or '?'} -> {latest}")
+    safe_latest = re.sub(r"[^A-Za-z0-9._-]", "_", str(latest or "unknown"))
+    if not expected_sha256:
+        log(f"[Lib Update] {pip_name}: PyPI omitted SHA-256 digest for {safe_latest}; refusing unverified update.")
+        return summary
+
+    log(f"[Lib Update] {pip_name}: downloading packaged wheel {previous or '?'} -> {safe_latest}")
     override_dir = get_ytdlp_override_dir()
     base_dir = override_dir.parent
     base_dir.mkdir(parents=True, exist_ok=True)
     staging_dir = base_dir / "override_staging"
     backup_dir = base_dir / "override_prev"
 
-    tmp_whl = Path(tempfile.gettempdir()) / f"yt_dlp_{latest}.whl"
+    fd, tmp_whl_str = tempfile.mkstemp(prefix=f"yt_dlp_{safe_latest}_", suffix=".whl")
+    os.close(fd)
+    tmp_whl = Path(tmp_whl_str)
     try:
         hasher = hashlib.sha256()
         with requests.get(
@@ -450,7 +458,7 @@ def update_packaged_ytdlp(log: LogFn = _noop_log) -> dict:
                         out.write(chunk)
                         hasher.update(chunk)
 
-        if expected_sha256 and hasher.hexdigest().lower() != expected_sha256:
+        if hasher.hexdigest().lower() != expected_sha256.lower():
             raise RuntimeError("SHA-256 checksum mismatch on downloaded yt-dlp wheel.")
 
         _extract_wheel_ytdlp(tmp_whl, staging_dir)

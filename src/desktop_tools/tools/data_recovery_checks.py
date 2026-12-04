@@ -49,7 +49,6 @@ def check_recycle_bin_roundtrip() -> None:
 
 def check_ntfs_mft_and_runlist() -> None:
     from desktop_tools.shared.data_recovery import (
-        NTFSBootInfo,
         parse_ntfs_boot_sector,
         parse_ntfs_data_runs,
         parse_ntfs_mft_record,

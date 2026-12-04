@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-import tempfile
 
 from desktop_tools.shared.resources import get_user_data_dir
 

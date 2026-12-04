@@ -22,7 +22,7 @@ class GlobalHotkey:
             keyboard.add_hotkey(self._hotkey, self._callback)
             keyboard.wait()  # Block this thread forever
         except ImportError:
-            print(f"[Hotkey] keyboard library not installed — hotkey disabled")
+            print("[Hotkey] keyboard library not installed — hotkey disabled")
         except Exception as e:
             print(f"[Hotkey] Could not register '{self._hotkey}': {e}")
             print("[Hotkey] Try running as Administrator for global hotkeys")

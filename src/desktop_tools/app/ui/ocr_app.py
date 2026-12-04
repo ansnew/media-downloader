@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import queue
 import shutil
 import subprocess
@@ -806,7 +805,6 @@ def open_screen_ocr(parent=None):
 
 def force_close_screen_ocr_if_open() -> None:
     """Close any open Screen OCR overlay or result window (hub shutdown)."""
-    global ocr_overlay_window, ocr_result_window
     for name in ("ocr_overlay_window", "ocr_result_window"):
         win = globals().get(name)
         if win is not None:

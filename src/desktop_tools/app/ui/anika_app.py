@@ -120,7 +120,7 @@ def _show_message(parent, title: str, message: str, *, kind: str = "info") -> No
         return
     try:
         import tkinter as tk
-        from desktop_tools.shared.resources import apply_window_icon, center_window
+        from desktop_tools.shared.resources import apply_window_icon
 
         if _ANIKA_ALERT_WINDOW is not None:
             try:

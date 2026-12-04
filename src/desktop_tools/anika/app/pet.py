@@ -28,7 +28,6 @@ from app.assets import AssetManager, BASE_SPRITE_HEIGHT
 from app.edge_hide import (
     classify_edge_hide,
     hide_threshold_px,
-    pointer_exit_side,
     sprite_offscreen_amounts as edge_sprite_offscreen_amounts,
     sprite_screen_bounds,
 )
@@ -74,7 +73,7 @@ def get_idle_duration():
             ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii))
             millis = ctypes.windll.kernel32.GetTickCount() - lii.dwTime
             return millis / 1000.0
-        except:
+        except Exception:
             pass
     return 0.0
 
@@ -1445,7 +1444,7 @@ class DesktopPet(tk.Tk):
         for cid in self.magic_circle_ids:
             try:
                 self.canvas.delete(cid)
-            except:
+            except Exception:
                 pass
         self.magic_circle_ids = []
 
@@ -1461,11 +1460,39 @@ class DesktopPet(tk.Tk):
         except Exception:
             return None
 
+    def _compute_loop_interval_ms(self):
+        """Return adaptive frame delay: 16ms when active, 100ms when idle, 500ms when hidden."""
+        try:
+            if self.state == "drag_hidden" or not self.winfo_viewable():
+                return 500
+        except tk.TclError:
+            return 500
+
+        active_states = {
+            "chase", "roam", "drag", "dance", "party",
+            "broom", "action", "magic", "edge_return",
+        }
+        is_active = (
+            self.is_dragging
+            or self.state in active_states
+            or abs(self.vx) > 0.1
+            or abs(self.vy) > 0.1
+            or abs(self.squash_x - 1.0) > 0.01
+            or abs(self.squash_y - 1.0) > 0.01
+            or self.happy_time > 0
+            or bool(getattr(self.particles, "particles", None))
+        )
+        return 16 if is_active else 100
+
     def update_loop(self):
+        next_delay_ms = 100
         try:
             if not self.winfo_exists():
                 return
-            self._update_loop_frame()
+            next_delay_ms = self._compute_loop_interval_ms()
+            if next_delay_ms < 500:
+                self._update_loop_frame()
+                next_delay_ms = self._compute_loop_interval_ms()
         except (KeyboardInterrupt, tk.TclError):
             return
         except Exception:
@@ -1473,13 +1500,11 @@ class DesktopPet(tk.Tk):
 
         try:
             if self.winfo_exists():
-                self.after(16, self.update_loop)
+                self.after(next_delay_ms, self.update_loop)
         except (KeyboardInterrupt, tk.TclError):
             pass
 
     def _update_loop_frame(self):
-        scale = self.pet_config.get("scale")
-
         # Squash/stretch interpolation
         self.squash_x += (1.0 - self.squash_x) * 0.15
         self.squash_y += (1.0 - self.squash_y) * 0.15
@@ -2269,7 +2294,7 @@ class DesktopPet(tk.Tk):
             tx1, ty1, tx2, ty2 = self.canvas.bbox(self.speech_text_id)
             bx1, by1 = tx1 - padding, ty1 - padding
             bx2, by2 = tx2 + padding, ty2 + padding
-        except:
+        except Exception:
             pass
 
         # Pointer triangle
@@ -2303,7 +2328,7 @@ class DesktopPet(tk.Tk):
             g = max(0, int(hex_color[3:5], 16) - 40)
             b = max(0, int(hex_color[5:7], 16) - 40)
             return f"#{r:02x}{g:02x}{b:02x}"
-        except:
+        except Exception:
             return "#dddddd"
 
     def clear_speech_bubble(self):
@@ -2315,7 +2340,7 @@ class DesktopPet(tk.Tk):
             if cid:
                 try:
                     self.canvas.delete(cid)
-                except:
+                except Exception:
                     pass
                 setattr(self, attr, None)
 

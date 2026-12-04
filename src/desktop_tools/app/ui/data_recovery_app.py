@@ -32,7 +32,7 @@ from desktop_tools.shared.data_recovery import (
     scan_raw_carving,
     scan_recycle_bin,
 )
-from desktop_tools.shared.resources import apply_window_icon, center_window, get_project_root
+from desktop_tools.shared.resources import apply_window_icon, center_window
 
 # Unified light Material palette matching the main Media Downloader GUI
 BG_MAIN = "#ffffff"
@@ -860,21 +860,44 @@ class DataRecoveryWindow:
             data_recovery_window = None
 
 
+def _is_msix_packaged() -> bool:
+    """Return True when running inside a Windows MSIX / Microsoft Store package."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        length = ctypes.c_uint32(0)
+        rc = ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(length), None)
+        return rc == 122 and length.value > 0
+    except Exception:
+        return False
+
+
 def open_data_recovery(parent=None, *, prompt_elevation: bool = True):
     """Open Data Recovery — prompting Windows UAC for Admin ONLY for this tool."""
     global data_recovery_window
 
     if IS_WINDOWS and prompt_elevation and not is_admin():
-        if launch_data_recovery_elevated():
-            return None
-        fallback = messagebox.askyesno(
-            "Data Recovery",
-            "Administrator permission was not granted.\n\n"
-            "Open Data Recovery in Standard mode (Recycle Bin Quick Scan only)?",
-            parent=parent if (parent is not None and parent.winfo_exists()) else None,
-        )
-        if not fallback:
-            return None
+        if _is_msix_packaged():
+            # Store / MSIX packages cannot self-elevate via ShellExecuteW("runas")
+            messagebox.showinfo(
+                "Data Recovery (Microsoft Store Build)",
+                "Opening in Standard mode (Recycle Bin Quick Scan).\n\n"
+                "Deep NTFS $MFT and raw drive scanning require Administrator rights, "
+                "which Microsoft Store packages cannot request automatically. "
+                "For deep drive recovery, use the standalone Windows installer (MediaDownloader_Setup.exe).",
+                parent=parent if (parent is not None and parent.winfo_exists()) else None,
+            )
+        else:
+            if launch_data_recovery_elevated():
+                return None
+            fallback = messagebox.askyesno(
+                "Data Recovery",
+                "Administrator permission was not granted.\n\n"
+                "Open Data Recovery in Standard mode (Recycle Bin Quick Scan only)?",
+                parent=parent if (parent is not None and parent.winfo_exists()) else None,
+            )
+            if not fallback:
+                return None
 
     if data_recovery_window is not None and data_recovery_window.winfo_exists():
         data_recovery_window.deiconify()

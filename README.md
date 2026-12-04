@@ -4,7 +4,7 @@ Desktop suite by **ANSNEW TECH.** for downloading video and audio, managing dire
 
 <img width="883" height="896" alt="Screenshot 2026-11-29 151448" src="https://github.com/user-attachments/assets/4ad182c0-4768-40de-8823-46b34ae1d95c" />
 
-Free, MIT licensed, no account. **Version 4.2.3**. Windows and Linux.
+Free, MIT licensed, no account. **Version 4.2.4**. Windows and Linux.
 
 Site downloads use **yt-dlp**. Conversion and recording use **FFmpeg**. Image conversion and anti-aliased screenshot annotation use **Pillow**. PDF merging uses **pypdf**. Screen OCR uses **Tesseract OCR** or **Windows Built-in OCR**. LingoLearn speech uses **Windows SAPI TTS**.
 
@@ -55,15 +55,27 @@ All tool shortcuts can be customized in **Tools → Shortcut Settings...** (with
 | `Ctrl+Shift+S` | Finish recording |
 | `Ctrl+,` | Preferences |
 
-## Updates
+## Updates & Security
 
 **Help → Check for Updates** checks for a newer app release, FFmpeg build, and yt-dlp release.
 
-**Settings → Preferences...** also includes **Auto-update yt-dlp in background** (works in both source runs and packaged `.exe` builds via a SHA-256-verified PyPI wheel overlay, checked at most once every 24 hours). Every update is verified before activation; if a new version fails, the previous working version is restored automatically. Use **Update Libraries Now** to run the same process on demand.
+- **Microsoft Store (MSIX) builds** receive app updates through Microsoft Store; the in-app NSIS installer updater is automatically disabled in MSIX packages.
+- **yt-dlp updates** (`Settings → Preferences... → Auto-update yt-dlp in background`) verify the downloaded PyPI wheel against its published **SHA-256** digest and **fail closed** if no digest is provided. Every update is smoke-tested before activation and rolled back automatically on failure.
+- **FFmpeg downloads** ask for consent on first launch (`Download Now (~100 MB)` / `Locate Existing` / `Later`) and verify `BtbN/FFmpeg-Builds` archives against their published `checksums.sha256` manifest (and exact Content-Length) before extraction.
+- **URL & redirect guard** validates schemes (`http`/`https`), hostnames, and resolved public IP addresses upfront and on every redirect hop for both direct downloads and URL previews, blocking loopback, private, and link-local targets.
+
+## Supported Platforms & Builds
+
+| Platform / Build | Status | Notes |
+|---|---|---|
+| Windows 10/11 x64 — NSIS Installer (`.exe`) | Native (Full) | Full suite including in-app NSIS updates, Windows UAC elevation for NTFS `$MFT` Deep Scan in Data Recovery, Windows Built-in OCR, and SAPI TTS |
+| Windows 10/11 x64 — Microsoft Store (`.msix`) | Native (Sandboxed) | Updates managed by Microsoft Store; Start with Windows uses `windows.startupTask`; Data Recovery runs Recycle Bin Quick Scan without UAC self-relaunch |
+| Windows 11 ARM64 | Emulated (x64) | Runs via Windows x64 emulation |
+| Linux x64 — AppImage | Supported | Core downloader, converters, PDF migrator, and screenshots; Windows-only features (SAPI TTS, WinRT OCR, NTFS `$MFT` raw volume scan) are gracefully unavailable |
 
 ## Releases
 
-Pushing a version tag (`v4.2.3`) to GitHub runs the release workflow, which builds the Windows setup (`.exe`, NSIS), the Store MSIX, and the Linux AppImage, then publishes all three on the GitHub Releases page with checksums.
+Pushing a version tag (`v4.2.4`) to GitHub runs the release workflow, which builds the Windows setup (`.exe`, NSIS), the Store MSIX, and the Linux AppImage, then publishes all three on the GitHub Releases page with checksums.
 
 ## Privacy
 

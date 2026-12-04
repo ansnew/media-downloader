@@ -7,7 +7,7 @@
   "progress_log_min_interval_ms": 1500,
   "progress_ui_min_interval_ms": 250,
   "max_log_lines": 400,
-  "disabled_domains": ["youtubes.com", "facebooks.com"],
+  "disabled_domains": [],
   "hotkeys": {
     "converter": "Ctrl+Shift+V",
     "data_recovery": "Ctrl+Shift+D",
@@ -21,7 +21,7 @@
     "record_finish": "Ctrl+Shift+S"
   },
   "versions": {
-    "media_downloader": "4.2.3"
+    "media_downloader": "4.2.4"
   },
   "paths": {
     "download_root_dirname": "AnsNewTech Downloads",

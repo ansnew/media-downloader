@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,35 @@ FFMPEG_DOWNLOAD_URLS = [
 FFMPEG_RELEASE_API_URL = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest"
 FFMPEG_WINGET_PACKAGE = "Gyan.FFmpeg"
 FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org"
+FFMPEG_BTBN_CHECKSUMS_URL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256"
+
+
+def _fetch_btbn_expected_sha256(download_url: str) -> str:
+    """Return the published SHA-256 hex digest for a BtbN FFmpeg archive, or '' if unavailable."""
+    if "BtbN/FFmpeg-Builds" not in str(download_url):
+        return ""
+    filename = Path(str(download_url).split("?", 1)[0]).name
+    if not filename:
+        return ""
+    resp = None
+    try:
+        resp = open_validated_stream(FFMPEG_BTBN_CHECKSUMS_URL, allowed_hosts=RELEASE_HOSTS, max_hops=6, timeout=12)
+        if resp is None or not resp.ok:
+            return ""
+        text = resp.text
+        for line in text.splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 2 and parts[-1].lstrip("*") == filename and len(parts[0]) == 64:
+                return parts[0].lower()
+    except Exception:
+        return ""
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+    return ""
 
 
 def get_ffmpeg_install_help() -> str:
@@ -343,11 +373,13 @@ def download_managed_ffmpeg(logger=None, progress_callback=None, release_tag: st
             last_unknown_report = 0
             block_size = 64 * 1024
             zip_path = ffmpeg_dir / "ffmpeg.zip"
+            zip_hasher = hashlib.sha256()
 
             with zip_path.open("wb") as zip_file:
                 for data in response.iter_content(block_size):
                     downloaded += len(data)
                     zip_file.write(data)
+                    zip_hasher.update(data)
                     if progress_callback and total_size:
                         percent = int(100 * downloaded / total_size)
                         if percent != last_percent:
@@ -364,6 +396,19 @@ def download_managed_ffmpeg(logger=None, progress_callback=None, release_tag: st
                             f"Downloading FFmpeg... {downloaded} bytes",
                             None,
                         )
+
+            if total_size and downloaded != total_size:
+                raise RuntimeError(f"Incomplete FFmpeg download ({downloaded}/{total_size} bytes).")
+
+            # Verify SHA-256 when downloading from BtbN (which publishes checksums.sha256)
+            expected_sha = _fetch_btbn_expected_sha256(download_url)
+            if expected_sha:
+                actual_sha = zip_hasher.hexdigest().lower()
+                if actual_sha != expected_sha.lower():
+                    zip_path.unlink(missing_ok=True)
+                    raise RuntimeError("SHA-256 checksum mismatch on downloaded FFmpeg archive.")
+                if logger:
+                    logger(f"FFmpeg archive SHA-256 verified ({actual_sha[:12]}...).")
 
             if progress_callback:
                 _report_download_progress(progress_callback, "Extracting FFmpeg files...", None)

@@ -167,6 +167,24 @@ def check_uninstall_cleanup() -> None:
     uninstall_main()
 
 
+def check_url_guard() -> None:
+    from desktop_tools.tools.url_guard_checks import main as url_guard_main
+
+    url_guard_main()
+
+
+def check_config() -> None:
+    from desktop_tools.tools.config_checks import main as config_main
+
+    config_main()
+
+
+def check_preview_and_preflight() -> None:
+    from desktop_tools.tools.preview_checks import main as preview_main
+
+    preview_main()
+
+
 def main() -> None:
     check_compile_all()
     check_anika_main_help()
@@ -181,6 +199,9 @@ def main() -> None:
     check_capture_privacy()
     check_autostart()
     check_uninstall_cleanup()
+    check_url_guard()
+    check_config()
+    check_preview_and_preflight()
     print("Script checks passed.")
 
 
