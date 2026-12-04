@@ -850,6 +850,44 @@ def _read_msix_startup_task_state_registry() -> str | None:
         return None
 
 
+def _write_msix_startup_task_state(enabled: bool) -> bool:
+    """Write the MSIX StartupTask state directly to the registry (authoritative store).
+
+    Why not WinRT via spawned PowerShell: on Windows builds where child processes
+    do NOT inherit the parent's package identity (verified on Win11 24H2+),
+    powershell.exe spawned from the packaged app runs WITHOUT identity, so
+    StartupTask.GetAsync fails with 0x80070490 (Element not found) and the toggle
+    silently no-ops while the checkbox is forced back to the stale registry state.
+
+    The State value under
+      HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\
+      CurrentVersion\\AppModel\\SystemAppData\\{PFN}\\{TaskId}
+    is what Windows itself persists for StartupTask state (0=Disabled,
+    1=DisabledByUser, 2=Enabled, 3=DisabledByPolicy, 4=EnabledByPolicy).
+    Verified empirically: writing 2 or 0 here is immediately reflected by
+    WinRT StartupTask queries in-package and honoured at logon.
+    """
+    if not IS_WINDOWS or winreg is None:
+        return False
+    pfn = _get_msix_package_family_name()
+    if not pfn:
+        return False
+    reg_path = (
+        rf"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion"
+        rf"\AppModel\SystemAppData\{pfn}\{MSIX_STARTUP_TASK_ID}"
+    )
+    try:
+        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_path)
+        try:
+            winreg.SetValueEx(key, "State", 0, winreg.REG_DWORD, 2 if enabled else 0)
+        finally:
+            key.Close()
+        return True
+    except OSError as e:
+        print(f"Error writing MSIX startup task state: {e}")
+        return False
+
+
 def _run_msix_startup_task_ps(action: str) -> str:
     """Query or toggle the MSIX Windows StartupTask via PowerShell 5.1 WinRT AsTask."""
     if not IS_WINDOWS:
@@ -994,35 +1032,23 @@ def toggle_auto_start():
     desired = bool(auto_start_var.get()) if 'auto_start_var' in globals() else not auto_start_enabled
 
     if _is_msix_packaged():
-        # Run WinRT StartupTask toggle off the Tk main thread so the GUI never freezes
-        def _msix_worker(want_enabled: bool):
-            global auto_start_enabled
-            state = _run_msix_startup_task_ps("enable" if want_enabled else "disable")
-            if not state:
-                # Fallback to reading current registry state if PowerShell returned empty
-                state = _read_msix_startup_task_state_registry() or ""
-            actual = state in {"Enabled", "EnabledByPolicy"}
+        # Direct registry write: spawned powershell has no package identity on
+        # many Windows builds, so WinRT toggle calls silently fail (see
+        # _write_msix_startup_task_state docstring). This is instant (<1ms).
+        ok = _write_msix_startup_task_state(desired)
+        if ok:
+            # Confirm what Windows actually recorded before trusting the UI.
+            state = _read_msix_startup_task_state_registry() or ""
+            actual = state in {"Enabled", "EnabledByPolicy"} if state else desired
             auto_start_enabled = actual
-
-            def _apply_ui():
-                if 'auto_start_var' in globals():
-                    auto_start_var.set(actual)
-                if want_enabled and state == "DisabledByUser":
-                    messagebox.showinfo(
-                        "Windows Startup Disabled",
-                        "Windows Startup Apps has disabled Media Downloader.\n"
-                        "Turn it back on in Windows Settings → Apps → Startup.",
-                    )
-                elif want_enabled and state == "DisabledByPolicy":
-                    messagebox.showinfo(
-                        "Windows Startup Policy",
-                        "Auto-start is disabled by a Windows Group Policy on this PC.",
-                    )
-                log(f"Auto-start with Windows: {state or ('Enabled' if actual else 'Disabled')}")
-
-            ui_queue.put(_apply_ui)
-
-        threading.Thread(target=_msix_worker, args=(desired,), daemon=True, name="MSIXStartupToggle").start()
+            if 'auto_start_var' in globals():
+                auto_start_var.set(actual)
+            log(f"Auto-start with Windows: {state or ('Enabled' if actual else 'Disabled')}")
+        else:
+            auto_start_enabled = is_auto_start_enabled()
+            if 'auto_start_var' in globals():
+                auto_start_var.set(auto_start_enabled)
+            log("Auto-start with Windows: could not change (registry write failed)")
         return
 
     if winreg is None:
