@@ -9,6 +9,7 @@ Shared module on purpose: it touches only ctypes and Tk widget geometry.
 """
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import sys
 
@@ -111,8 +112,8 @@ def force_window_repaint(widget) -> None:
     try:
         # Invalidate without bErase (False) so Tk repaints cleanly on its idle loop
         user32.InvalidateRect(hwnd, None, False)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("capture_privacy.force_window_repaint", _exc)
 
 
 def set_app_windows_capture_exclusion(root_widget, exclude: bool) -> list:

@@ -4,7 +4,7 @@ Desktop suite by **ANSNEW TECH.** for downloading video and audio, managing dire
 
 <img width="883" height="896" alt="Screenshot 2026-11-29 151448" src="https://github.com/user-attachments/assets/4ad182c0-4768-40de-8823-46b34ae1d95c" />
 
-Free, MIT licensed, no account. **Version 4.2.5**. Windows and Linux.
+Free, MIT licensed, no account. **Version 4.2.6**. Windows and Linux.
 
 Site downloads use **yt-dlp**. Conversion and recording use **FFmpeg**. Image conversion and anti-aliased screenshot annotation use **Pillow**. PDF merging uses **pypdf**. Screen OCR uses **Tesseract OCR** or **Windows Built-in OCR**. LingoLearn speech uses **Windows SAPI TTS**.
 
@@ -61,7 +61,7 @@ All tool shortcuts can be customized in **Tools → Shortcut Settings...** (with
 
 - **Microsoft Store (MSIX) builds** receive app updates through Microsoft Store; the in-app NSIS installer updater is automatically disabled in MSIX packages.
 - **yt-dlp updates** (`Settings → Preferences... → Auto-update yt-dlp in background`) verify the downloaded PyPI wheel against its published **SHA-256** digest and **fail closed** if no digest is provided. Every update is smoke-tested before activation and rolled back automatically on failure.
-- **FFmpeg downloads** ask for consent on first launch (`Download Now (~100 MB)` / `Locate Existing` / `Later`) and verify `BtbN/FFmpeg-Builds` archives against their published `checksums.sha256` manifest (and exact Content-Length) before extraction.
+- **FFmpeg downloads** ask for consent on first launch (`Download Now (~100 MB)` / `Locate Existing` / `Later`), verify every mirror (`BtbN/FFmpeg-Builds` and `www.gyan.dev`) against its published **SHA-256** checksum (plus exact `Content-Length`) before extraction, and **fail closed** if a checksum is missing or mismatched.
 - **URL & redirect guard** validates schemes (`http`/`https`), hostnames, and resolved public IP addresses upfront and on every redirect hop for both direct downloads and URL previews, blocking loopback, private, and link-local targets.
 
 ## Supported Platforms & Builds
@@ -75,7 +75,7 @@ All tool shortcuts can be customized in **Tools → Shortcut Settings...** (with
 
 ## Releases
 
-Pushing a version tag (`v4.2.5`) to GitHub runs the release workflow, which builds the Windows setup (`.exe`, NSIS), the Store MSIX, and the Linux AppImage, then publishes all three on the GitHub Releases page with checksums.
+Pushing a version tag (`v4.2.6`) to GitHub runs the release workflow, which builds the Windows setup (`.exe`, NSIS), the Store MSIX, and the Linux AppImage, then publishes all three on the GitHub Releases page with checksums.
 
 ## Privacy
 

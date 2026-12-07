@@ -1,6 +1,7 @@
 """Unit and smoke checks for the Data Recovery engine and UI."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import struct
 import sys
@@ -163,8 +164,8 @@ def check_ui_builds() -> None:
     except Exception:
         try:
             root.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("data_recovery_checks.check_ui_builds", _exc)
         raise
     print("OK data_recovery: UI builds and elevated launch command resolves")
 

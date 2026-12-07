@@ -1,6 +1,7 @@
 """UI theme for Anika windows — aligned with Media Downloader hub styling."""
 
 from __future__ import annotations
+from app.config import log_swallowed
 
 # Matches media_download.py THEME_DEFAULTS / hub tool windows.
 HUB_MATCHED_THEME = {
@@ -73,8 +74,8 @@ def apply_ctk_appearance() -> None:
 
         ctk.set_appearance_mode("light")
         ctk.set_default_color_theme("blue")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("ui_theme.apply_ctk_appearance", _exc)
 
 
 def load_hub_theme_from_desktop_tools() -> dict | None:

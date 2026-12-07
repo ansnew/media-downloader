@@ -1,6 +1,7 @@
 """Shared desktop capture helpers for screenshot and recorder tools."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import io
 import os
@@ -74,8 +75,8 @@ def _run_capture_to_tempfile(command: list[str]) -> Image.Image:
         if temp_path is not None:
             try:
                 temp_path.unlink(missing_ok=True)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("capture_support._run_capture_to_tempfile", _exc)
 
 
 def _capture_with_linux_tools() -> Image.Image:
@@ -119,8 +120,8 @@ def capture_desktop_snapshot(fallback_window=None) -> tuple[Image.Image, int, in
             y = int(user32.GetSystemMetrics(77))
             width = int(user32.GetSystemMetrics(78))
             height = int(user32.GetSystemMetrics(79))
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("capture_support.capture_desktop_snapshot", _exc)
 
         image = _capture_with_imagegrab()
         if width <= 0 or height <= 0:
@@ -149,8 +150,8 @@ def capture_desktop_snapshot(fallback_window=None) -> tuple[Image.Image, int, in
                 if image.size != (width, height):
                     image = image.resize((width, height), Image.LANCZOS)
                 return image, 0, 0, width, height
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("capture_support.capture_desktop_snapshot", _exc)
 
     raise RuntimeError(last_error or "Could not capture the screen on this platform.")
 

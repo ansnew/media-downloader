@@ -1,6 +1,7 @@
 """YScreenRecorder overlay recorder with YScreenshot-style selection UI."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import ctypes
 from ctypes import wintypes
@@ -117,8 +118,8 @@ def _dir_is_writable(path: Path) -> bool:
     except Exception:
         try:
             probe.unlink(missing_ok=True)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app._dir_is_writable", _exc)
         return False
 
 
@@ -161,8 +162,8 @@ def _reveal_in_folder(path: Path) -> None:
             else:
                 subprocess.Popen(["explorer", str(resolved)])
             return
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app._reveal_in_folder", _exc)
     _open_path(resolved.parent if resolved.is_file() else resolved)
 
 
@@ -245,8 +246,8 @@ def apply_windows_overlay_flags(widget, *, click_through=False, exclude_capture=
             )
         if exclude_capture:
             user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("yscreenrecorder_app.apply_windows_overlay_flags", _exc)
 
 
 def force_show_toplevel(widget):
@@ -256,8 +257,8 @@ def force_show_toplevel(widget):
         widget.lift()
         widget.attributes("-topmost", True)
         widget.update_idletasks()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("yscreenrecorder_app.force_show_toplevel", _exc)
     if not IS_WINDOWS:
         return
     try:
@@ -265,8 +266,8 @@ def force_show_toplevel(widget):
         user32 = ctypes.windll.user32
         user32.ShowWindow(hwnd, 5)  # SW_SHOW
         user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("yscreenrecorder_app.force_show_toplevel", _exc)
 
 
 class YScreenRecorderOverlay(tk.Toplevel):
@@ -402,13 +403,13 @@ class YScreenRecorderOverlay(tk.Toplevel):
         for app_root in roots:
             try:
                 self._overlay_privacy_targets.extend(set_app_windows_capture_exclusion(app_root, True))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._hide_app_windows_for_capture", _exc)
             candidates = [app_root]
             try:
                 candidates.extend(app_root.winfo_children())
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._hide_app_windows_for_capture", _exc)
             for win in candidates:
                 if win is self or id(win) in seen:
                     continue
@@ -422,27 +423,27 @@ class YScreenRecorderOverlay(tk.Toplevel):
                     if prev_state != "withdrawn":
                         self._hidden_app_windows.append((win, prev_state))
                         win.withdraw()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._hide_app_windows_for_capture", _exc)
         if self._hidden_app_windows:
             try:
                 roots[0].update()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._hide_app_windows_for_capture", _exc)
             # Wait past Windows' ~350 ms menu-selection fade animation so the
             # clicked "Tools -> YScreenRecorder" menu strip is completely gone.
             time.sleep(0.42)
             try:
                 roots[0].update()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._hide_app_windows_for_capture", _exc)
 
     def _restore_capture_privacy(self):
         for widget in getattr(self, "_overlay_privacy_targets", []) or []:
             try:
                 set_widget_capture_exclusion(widget, False)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._restore_capture_privacy", _exc)
         self._overlay_privacy_targets = []
         for win, prev_state in getattr(self, "_hidden_app_windows", []) or []:
             try:
@@ -451,11 +452,11 @@ class YScreenRecorderOverlay(tk.Toplevel):
                     if prev_state == "zoomed":
                         try:
                             win.state("zoomed")
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._restore_capture_privacy", _exc)
                     force_window_repaint(win)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._restore_capture_privacy", _exc)
         self._hidden_app_windows = []
 
     def _capture_screen(self):
@@ -810,8 +811,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
         def _runner(icon=None, menu_item=None):
             try:
                 self.after(0, callback)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._tray_run_ui_action._runner", _exc)
 
         return _runner
 
@@ -856,8 +857,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
         if icon is not None:
             try:
                 icon.stop()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._stop_tray_icon", _exc)
 
     def _sync_tray_icon(self):
         session_active = self.recording_process is not None or self.recording_state == "paused"
@@ -873,8 +874,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
                 else:
                     self._tray_icon.title = "YScreenRecorder: paused"
                 self._tray_icon.update_menu()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._sync_tray_icon", _exc)
 
     def _ensure_background_controls_available(self):
         return True
@@ -942,8 +943,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
         if hud is not None and hud.winfo_exists():
             try:
                 hud.destroy()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._hide_recording_hud", _exc)
 
     def _ensure_recording_hud(self):
         hud = self.recording_hud
@@ -960,13 +961,13 @@ class YScreenRecorderOverlay(tk.Toplevel):
         hud.attributes("-topmost", True)
         try:
             hud.attributes("-alpha", 0.94)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._ensure_recording_hud", _exc)
         if IS_WINDOWS:
             try:
                 hud.attributes("-toolwindow", True)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._ensure_recording_hud", _exc)
         hud.protocol("WM_DELETE_WINDOW", self._show_recording_hud)
         hud.update_idletasks()
         apply_windows_overlay_flags(hud, click_through=False, exclude_capture=True)
@@ -1021,8 +1022,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
         apply_windows_overlay_flags(hud, click_through=False, exclude_capture=True)
         try:
             self.after(200, self._ensure_hud_visible)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._show_recording_hud", _exc)
 
     def _ensure_hud_visible(self):
         if self.recording_process is None:
@@ -1046,8 +1047,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
             try:
                 if window.winfo_exists():
                     window.destroy()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._hide_recording_frame", _exc)
 
     def _show_recording_frame(self, region, *, live=True):
         """Draw a colored edge so recording is obvious, but keep it outside the capture."""
@@ -1064,13 +1065,13 @@ class YScreenRecorderOverlay(tk.Toplevel):
             bar.configure(bg=color)
             try:
                 bar.attributes("-topmost", True)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._show_recording_frame", _exc)
             if IS_WINDOWS:
                 try:
                     bar.attributes("-toolwindow", True)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._show_recording_frame", _exc)
             bar.geometry(f"{int(width)}x{int(height)}+{int(x)}+{int(y)}")
             force_show_toplevel(bar)
             apply_windows_overlay_flags(bar, click_through=True, exclude_capture=True)
@@ -1128,8 +1129,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
             self.status_var.set("Recorder controls are visible.")
             self.summary_var.set("Use Resume Recording to continue, or Finish & Save to export the MP4.")
             self._refresh_overlay()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay.show_controls_from_tray", _exc)
 
     def _session_output_dir(self):
         self.output_dir = _default_recording_dir(self.output_dir)
@@ -1669,8 +1670,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
             for hotkey_id in (YSCREENRECORDER_FINISH_HOTKEY_ID, YSCREENRECORDER_PAUSE_HOTKEY_ID):
                 try:
                     user32.UnregisterHotKey(None, hotkey_id)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._run_record_hotkey_listener", _exc)
             self._record_hotkey_registered = False
             self._record_hotkey_thread_id = None
 
@@ -1687,8 +1688,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
             return
         try:
             ctypes.windll.user32.PostThreadMessageW(self._record_hotkey_thread_id, WM_QUIT, 0, 0)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._stop_record_hotkey_listener", _exc)
 
     def _hide_for_recording(self):
         self._overlay_hidden_for_recording = False
@@ -1719,8 +1720,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
         for app_root in filter(None, (self._standalone_root, self.parent_window)):
             try:
                 self._capture_privacy_targets.extend(set_app_windows_capture_exclusion(app_root, True))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._hide_for_recording", _exc)
 
         self.update_idletasks()
         time.sleep(0.18)
@@ -1731,15 +1732,15 @@ class YScreenRecorderOverlay(tk.Toplevel):
         for widget in getattr(self, "_capture_privacy_targets", []) or []:
             try:
                 set_widget_capture_exclusion(widget, False)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._restore_after_recording", _exc)
         self._capture_privacy_targets = []
         if self._parent_hidden_for_recording and self.parent_window is not None and self.parent_window.winfo_exists():
             try:
                 self.parent_window.deiconify()
                 self.parent_window.lift()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._restore_after_recording", _exc)
         self._parent_hidden_for_recording = False
 
         if self._overlay_hidden_for_recording:
@@ -1747,8 +1748,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
                 self.deiconify()
                 self.lift()
                 self.focus_force()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._restore_after_recording", _exc)
         self._overlay_hidden_for_recording = False
 
     def start_recording(self):
@@ -1844,8 +1845,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
                 if not line:
                     break
                 self._stderr_lines.append(line.strip())
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._collect_ffmpeg_output", _exc)
 
     def _request_stop_current_segment(self):
         if self.recording_process is None:
@@ -1855,12 +1856,12 @@ class YScreenRecorderOverlay(tk.Toplevel):
                 self.recording_process.stdin.write("q\n")
                 self.recording_process.stdin.flush()
                 return
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._request_stop_current_segment", _exc)
         try:
             self.recording_process.terminate()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._request_stop_current_segment", _exc)
 
     def pause_recording(self):
         if self.recording_process is None:
@@ -1921,8 +1922,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
         if process is not None:
             try:
                 process.wait(timeout=1)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay._finalize_recording", _exc)
 
         if segment_started_at is not None:
             self.recording_elapsed_before_segment += max(0.0, time.time() - segment_started_at)
@@ -2005,8 +2006,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
         if self.mini_timer_window is not None:
             try:
                 self.canvas.delete(self.mini_timer_window)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay.on_close", _exc)
             self.mini_timer_window = None
         self.mini_timer_frame = None
         global yscreenrecorder_window
@@ -2030,8 +2031,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
                     if self.recording_process is not None:
                         try:
                             self.recording_process.terminate()
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay.on_close", _exc)
                 if self.recording_segments:
                     self._save_recording_session()
             else:
@@ -2040,8 +2041,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
         if self._poll_job is not None:
             try:
                 self.after_cancel(self._poll_job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay.on_close", _exc)
             self._poll_job = None
 
         self._stop_tray_icon()
@@ -2060,16 +2061,16 @@ class YScreenRecorderOverlay(tk.Toplevel):
         if self.recording_process is not None:
             try:
                 self.recording_process.terminate()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay.force_shutdown", _exc)
             self.recording_process = None
         if self.recording_state == "paused" or self.recording_segments:
             self._discard_recording_session()
         if self._poll_job is not None:
             try:
                 self.after_cancel(self._poll_job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay.force_shutdown", _exc)
             self._poll_job = None
         self._stop_tray_icon()
         self._stop_record_hotkey_listener()
@@ -2078,8 +2079,8 @@ class YScreenRecorderOverlay(tk.Toplevel):
         self._hide_recording_hud()
         try:
             self.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("yscreenrecorder_app.YScreenRecorderOverlay.force_shutdown", _exc)
 
 
 def force_close_yscreenrecorder_if_open() -> None:
@@ -2099,8 +2100,8 @@ def force_close_yscreenrecorder_if_open() -> None:
             window.destroy()
         if standalone is not None:
             cleanup_hidden_root(standalone)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("yscreenrecorder_app.force_close_yscreenrecorder_if_open", _exc)
     yscreenrecorder_window = None
 
 

@@ -1,6 +1,7 @@
 """Screen OCR tool — YScreenshot-style region capture + Tesseract / Windows Built-in OCR result GUI."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import queue
 import shutil
@@ -275,13 +276,13 @@ class ScreenOcrOverlay(tk.Toplevel):
         for app_root in roots:
             try:
                 self._capture_privacy_targets.extend(set_app_windows_capture_exclusion(app_root, True))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ocr_app.ScreenOcrOverlay._hide_app_windows_for_capture", _exc)
             candidates = [app_root]
             try:
                 candidates.extend(app_root.winfo_children())
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ocr_app.ScreenOcrOverlay._hide_app_windows_for_capture", _exc)
             for win in candidates:
                 if win is self or id(win) in seen:
                     continue
@@ -295,25 +296,25 @@ class ScreenOcrOverlay(tk.Toplevel):
                     if prev_state != "withdrawn":
                         self._hidden_app_windows.append((win, prev_state))
                         win.withdraw()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("ocr_app.ScreenOcrOverlay._hide_app_windows_for_capture", _exc)
         if self._hidden_app_windows:
             try:
                 roots[0].update()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ocr_app.ScreenOcrOverlay._hide_app_windows_for_capture", _exc)
             time.sleep(0.42)
             try:
                 roots[0].update()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ocr_app.ScreenOcrOverlay._hide_app_windows_for_capture", _exc)
 
     def _restore_capture_privacy(self):
         for widget in getattr(self, "_capture_privacy_targets", []) or []:
             try:
                 set_widget_capture_exclusion(widget, False)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ocr_app.ScreenOcrOverlay._restore_capture_privacy", _exc)
         self._capture_privacy_targets = []
         for win, prev_state in getattr(self, "_hidden_app_windows", []) or []:
             try:
@@ -322,11 +323,11 @@ class ScreenOcrOverlay(tk.Toplevel):
                     if prev_state == "zoomed":
                         try:
                             win.state("zoomed")
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            log_swallowed("ocr_app.ScreenOcrOverlay._restore_capture_privacy", _exc)
                     force_window_repaint(win)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ocr_app.ScreenOcrOverlay._restore_capture_privacy", _exc)
         self._hidden_app_windows = []
 
     def _capture_screen(self):
@@ -433,8 +434,8 @@ class ScreenOcrOverlay(tk.Toplevel):
         if self._drag_job is not None:
             try:
                 self.after_cancel(self._drag_job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ocr_app.ScreenOcrOverlay.on_close", _exc)
             self._drag_job = None
         try:
             self._restore_capture_privacy()
@@ -753,13 +754,13 @@ class OcrResultWindow:
         if self._poll_job is not None:
             try:
                 self.master.after_cancel(self._poll_job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ocr_app.OcrResultWindow.close", _exc)
             self._poll_job = None
         try:
             self.master.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("ocr_app.OcrResultWindow.close", _exc)
         if ocr_result_window is self.master:
             ocr_result_window = None
 
@@ -814,8 +815,8 @@ def force_close_screen_ocr_if_open() -> None:
                         win.on_close()
                     else:
                         win.destroy()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ocr_app.force_close_screen_ocr_if_open", _exc)
             globals()[name] = None
 
 

@@ -1,6 +1,7 @@
 """Windows installer build: PyInstaller onedir + Inno Setup."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import importlib.util
 from pathlib import Path
@@ -111,16 +112,16 @@ def read_current_version() -> str:
         version = flags.get("versions", {}).get("media_downloader")
         if version:
             return str(version)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("pyinstaller_build.read_current_version", _exc)
 
     try:
         contents = MAIN_SCRIPT.read_text(encoding="utf-8")
         match = re.search(r"CURRENT_VERSION\s*=\s*['\"]([^'\"]+)['\"]", contents)
         if match:
             return match.group(1)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("pyinstaller_build.read_current_version", _exc)
     return "1.0.0"
 
 

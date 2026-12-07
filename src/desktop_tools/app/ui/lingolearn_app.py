@@ -1,6 +1,7 @@
 """LingoLearn Phonetics — zero-lag Windows Ctrl + Selected Text Lens popup, IPA, meaning, speech & Google Translate."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -84,8 +85,8 @@ def load_lingolearn_settings() -> dict:
             raw = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 data.update(raw)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("lingolearn_app.load_lingolearn_settings", _exc)
     if data.get("trigger_key") not in ("Ctrl", "Alt", "Shift"):
         data["trigger_key"] = "Ctrl"
     if data.get("target_lang") not in _LANG_CODE_TO_NAME:
@@ -109,8 +110,8 @@ def save_lingolearn_settings(settings: dict) -> None:
         path = _settings_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("lingolearn_app.save_lingolearn_settings", _exc)
 
 
 def list_system_voices() -> list[str]:
@@ -134,16 +135,16 @@ def list_system_voices() -> list[str]:
                 voices.append(desc)
         del tokens
         del sp
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("lingolearn_app.list_system_voices", _exc)
     finally:
         if com_inited:
             try:
                 import pythoncom
 
                 pythoncom.CoUninitialize()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("lingolearn_app.list_system_voices", _exc)
     return voices
 
 
@@ -218,8 +219,8 @@ def _fetch_dictionary(word: str, timeout: float) -> tuple[str, str, list[str], s
                     if len(defs) >= 3:
                         break
                 return ipa, pos_seen, defs, example_seen
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("lingolearn_app._fetch_dictionary", _exc)
     return "", "", [], ""
 
 
@@ -339,12 +340,12 @@ class SpeechEngine:
             self._config_dirty = False
         try:
             voice.Rate = desired_rate
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("lingolearn_app.SpeechEngine._apply_voice_settings", _exc)
         try:
             voice.Volume = desired_volume
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("lingolearn_app.SpeechEngine._apply_voice_settings", _exc)
         if desired_voice:
             try:
                 tokens = voice.GetVoices()
@@ -354,8 +355,8 @@ class SpeechEngine:
                         voice.Voice = tok
                         break
                 del tokens
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("lingolearn_app.SpeechEngine._apply_voice_settings", _exc)
 
     def _worker_loop(self) -> None:
         voice = None
@@ -381,8 +382,8 @@ class SpeechEngine:
                         # 3 = SVSFlagsAsync (1) | SVSFPurgeBeforeSpeak (2) -> instant interrupt & speak
                         voice.Speak(text, 3)
                         continue
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        log_swallowed("lingolearn_app.SpeechEngine._worker_loop", _exc)
 
                 if text:
                     self._powershell_fallback(text)
@@ -394,8 +395,8 @@ class SpeechEngine:
                     import pythoncom
 
                     pythoncom.CoUninitialize()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("lingolearn_app.SpeechEngine._worker_loop", _exc)
 
     @staticmethod
     def _powershell_fallback(text: str) -> None:
@@ -413,8 +414,8 @@ class SpeechEngine:
                 check=False,
                 creationflags=creation_flags,
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("lingolearn_app.SpeechEngine._powershell_fallback", _exc)
 
 
 # ─── Win32 Global Ctrl + Selection Hook & Multi-Monitor Helpers ───────────────
@@ -552,8 +553,8 @@ def _get_monitor_work_area(x: int, y: int, fallback_w: int, fallback_h: int) -> 
             if _user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
                 rc = mi.rcWork
                 return (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("lingolearn_app._get_monitor_work_area", _exc)
     return (0, 0, fallback_w, fallback_h)
 
 
@@ -597,8 +598,8 @@ def _capture_selected_text() -> str:
             if isinstance(prev, str) and len(prev) <= 200_000:
                 previous_clip = prev
                 had_text_clip = True
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("lingolearn_app._capture_selected_text", _exc)
 
         # Brief settle so target app finishes committing selection after mouse-up / key-up
         time.sleep(0.035)
@@ -634,13 +635,13 @@ def _capture_selected_text() -> str:
             if had_text_clip and previous_clip is not None:
                 try:
                     pyperclip.copy(previous_clip)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("lingolearn_app._capture_selected_text", _exc)
             else:
                 try:
                     pyperclip.copy("")
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("lingolearn_app._capture_selected_text", _exc)
 
         if len(captured) > 1000:
             captured = captured[:1000].strip()
@@ -733,8 +734,8 @@ class SelectionTriggerListener:
         if IS_WINDOWS and tid:
             try:
                 _user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("lingolearn_app.SelectionTriggerListener.stop", _exc)
         self._thread_id = None
 
     def _fire_async(self, x: int, y: int) -> None:
@@ -754,8 +755,8 @@ class SelectionTriggerListener:
         if text:
             try:
                 self._on_trigger(text, x, y)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("lingolearn_app.SelectionTriggerListener._capture_and_notify", _exc)
 
     def _hook_loop(self) -> None:
         self._thread_id = _kernel32.GetCurrentThreadId()
@@ -804,8 +805,8 @@ class SelectionTriggerListener:
                             self._selection_consumed = False
                     else:
                         self._selection_consumed = True
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("lingolearn_app.SelectionTriggerListener._hook_loop._mouse_proc", _exc)
             return _user32.CallNextHookEx(self._mouse_hook, nCode, wParam, lParam)
 
         def _kbd_proc(nCode, wParam, lParam):
@@ -844,8 +845,8 @@ class SelectionTriggerListener:
                             self._selection_consumed = True
                             sx, sy = self._last_selection_pos
                             self._fire_async(sx, sy)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("lingolearn_app.SelectionTriggerListener._hook_loop._kbd_proc", _exc)
             return _user32.CallNextHookEx(self._kbd_hook, nCode, wParam, lParam)
 
         self._mouse_cb = HOOKPROC(_mouse_proc)
@@ -945,8 +946,8 @@ class LingoLearnController:
                     self.open_window(parent=self.parent)
         except queue.Empty:
             pass
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("lingolearn_app.LingoLearnController._drain_events", _exc)
 
         if self.listener.is_running or (self._popup_win and self._popup_win.winfo_exists()):
             self._schedule_poll()
@@ -978,8 +979,8 @@ class LingoLearnController:
         if self._control_win and self._control_win.winfo_exists():
             try:
                 self._control_win.destroy()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("lingolearn_app.LingoLearnController.shutdown", _exc)
         self._control_win = None
 
     def set_trigger_key(self, key: str) -> None:
@@ -1087,8 +1088,8 @@ class LingoLearnController:
         if self._popup_win and self._popup_win.winfo_exists():
             try:
                 self._popup_win.withdraw()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("lingolearn_app.LingoLearnController._close_popup", _exc)
 
     def _ensure_popup_window(self):
         """Create the Lens popup once and reuse it for flicker-free instant updates."""
@@ -1329,8 +1330,8 @@ class LingoLearnController:
                     pyperclip.copy(text_to_copy)
                     copy_btn.configure(text="Copied ✓")
                     pop.after(1100, lambda: copy_btn.winfo_exists() and copy_btn.configure(text="Copy"))
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("lingolearn_app.LingoLearnController._ensure_popup_window._copy_meaning", _exc)
 
         copy_btn.configure(command=_copy_meaning)
         copy_btn.pack(side="left", padx=(8, 0))
@@ -1418,8 +1419,8 @@ class LingoLearnController:
         pop.lift()
         try:
             pop.focus_force()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("lingolearn_app.LingoLearnController.show_lens_popup", _exc)
 
         # Check cache synchronously for instant 0ms display when already seen
         lang = self.target_lang

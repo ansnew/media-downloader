@@ -1,6 +1,7 @@
 """Data Recovery desktop tool with per-tool Windows Administrator (UAC) launch."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import ctypes
 import os
@@ -129,8 +130,8 @@ def _default_output_dir(selected_drive_root: str = "") -> Path:
         src_drive = Path(selected_drive_root).drive.upper()
         if src_drive and downloads.drive.upper() != src_drive:
             return downloads
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("data_recovery_app._default_output_dir", _exc)
     return downloads
 
 
@@ -171,8 +172,8 @@ class DataRecoveryWindow:
         style = ttk.Style(self.master)
         try:
             style.theme_use("clam")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("data_recovery_app.DataRecoveryWindow._configure_styles", _exc)
         style.configure(
             "DR.Treeview",
             background=BG_MAIN,
@@ -757,8 +758,8 @@ class DataRecoveryWindow:
                     )
                     if not proceed:
                         return
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("data_recovery_app.DataRecoveryWindow.start_recovery", _exc)
 
         items = [self._item_by_id[iid] for iid in self._checked_ids if iid in self._item_by_id]
         if not items:
@@ -849,13 +850,13 @@ class DataRecoveryWindow:
         if self._poll_job is not None:
             try:
                 self.master.after_cancel(self._poll_job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("data_recovery_app.DataRecoveryWindow.close", _exc)
             self._poll_job = None
         try:
             self.master.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("data_recovery_app.DataRecoveryWindow.close", _exc)
         if data_recovery_window is self.master:
             data_recovery_window = None
 
@@ -934,8 +935,8 @@ def force_close_data_recovery_if_open() -> None:
     try:
         if win.winfo_exists():
             win.destroy()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("data_recovery_app.force_close_data_recovery_if_open", _exc)
     data_recovery_window = None
 
 
@@ -950,8 +951,8 @@ def run_standalone_data_recovery() -> None:
                 win.lift()
                 win.focus_force()
                 win.after(250, lambda: win.attributes("-topmost", False) if win.winfo_exists() else None)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("data_recovery_app.run_standalone_data_recovery", _exc)
             win.mainloop()
     except Exception as exc:
         if IS_WINDOWS:
@@ -962,8 +963,8 @@ def run_standalone_data_recovery() -> None:
                     "Data Recovery Error",
                     0x10,  # MB_ICONERROR
                 )
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("data_recovery_app.run_standalone_data_recovery", _exc)
         raise
 
 

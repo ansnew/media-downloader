@@ -13,6 +13,7 @@ Supports three real recovery modes with zero external dependencies:
 """
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import ctypes
 import os
@@ -409,14 +410,14 @@ class RawVolumeReader:
         if self._handle is not None:
             try:
                 ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(self._handle))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("data_recovery.RawVolumeReader.close", _exc)
             self._handle = None
         if self._py_file is not None:
             try:
                 self._py_file.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("data_recovery.RawVolumeReader.close", _exc)
             self._py_file = None
 
     def read_at(self, offset: int, length: int) -> bytes:

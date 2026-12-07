@@ -1,6 +1,7 @@
 """Unit and smoke checks for the Migrate PDF tool."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import sys
 import tempfile
@@ -77,8 +78,8 @@ def check_ui_and_auto_numbering() -> None:
         except Exception:
             try:
                 tk_root.destroy()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("pdf_migrator_checks.check_ui_and_auto_numbering", _exc)
             raise
     print("OK pdf_migrator: UI, auto-numbering (#1/#2), and reordering verified")
 

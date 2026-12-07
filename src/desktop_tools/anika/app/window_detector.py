@@ -3,6 +3,7 @@ window_detector.py — Detects tops of visible desktop windows
 so Anika can perch on them (Desktop Mate style).
 Uses only Windows ctypes, no extra packages needed.
 """
+from app.config import log_swallowed
 import ctypes
 import ctypes.wintypes as wt
 import threading
@@ -83,14 +84,14 @@ class WindowDetector:
                     # Skip tiny or off-screen windows
                     if w > 100 and h > 60:
                         results.append((rect.left, rect.top, rect.right, rect.bottom))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("window_detector.WindowDetector._refresh.callback", _exc)
             return True
 
         try:
             user32.EnumWindows(WNDENUMPROC(callback), 0)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("window_detector.WindowDetector._refresh", _exc)
 
         with self._lock:
             self._surfaces = results

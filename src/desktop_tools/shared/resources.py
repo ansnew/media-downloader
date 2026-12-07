@@ -1,6 +1,7 @@
 """Path and resource helpers used across desktop tools."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import os
 from pathlib import Path
@@ -40,8 +41,8 @@ def _iter_candidate_roots() -> list[Path]:
 
     try:
         roots.append(Path(sys.argv[0]).resolve().parent)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources._iter_candidate_roots", _exc)
 
     roots.append(Path(__file__).resolve().parents[3])
 
@@ -127,8 +128,8 @@ def set_windows_app_user_model_id(app_id: str = DEFAULT_APP_ID) -> None:
         shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
         shell32.SetCurrentProcessExplicitAppUserModelID(str(app_id or DEFAULT_APP_ID))
         _WIN32_APP_ID_SET = True
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources.set_windows_app_user_model_id", _exc)
 
 
 def _load_win32_hicons(icon_path: Path) -> tuple[int, int]:
@@ -200,8 +201,8 @@ def _apply_win32_hicons(window, icon_path: Path) -> None:
                 user32.SendMessageW(ctypes.c_void_p(target), WM_SETICON, ICON_BIG, ctypes.c_void_p(h_big))
             if h_small:
                 user32.SendMessageW(ctypes.c_void_p(target), WM_SETICON, ICON_SMALL, ctypes.c_void_p(h_small))
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources._apply_win32_hicons", _exc)
 
 
 class _WinRECT(ctypes.Structure):
@@ -257,16 +258,16 @@ def _apply_icon_now(window, icon_path: Path) -> None:
         if photo is not None:
             window.iconphoto(True, photo)
             window._shared_icon_photo = photo
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources._apply_icon_now", _exc)
     if sys.platform.startswith("win"):
         try:
             window.iconbitmap(default=str(icon_path))
         except Exception:
             try:
                 window.iconbitmap(str(icon_path))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("resources._apply_icon_now", _exc)
         _apply_win32_hicons(window, icon_path)
 
 
@@ -287,13 +288,13 @@ def apply_window_icon(window, app_id: str = DEFAULT_APP_ID) -> Path:
                     lambda _evt, w=window, path=icon_path: _apply_win32_hicons(w, path),
                     add="+",
                 )
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("resources.apply_window_icon", _exc)
         try:
             window.after_idle(lambda w=window, path=icon_path: _apply_icon_now(w, path))
             window.after(250, lambda w=window, path=icon_path: _apply_icon_now(w, path))
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("resources.apply_window_icon", _exc)
 
     install_window_icon_hook()
     return icon_path
@@ -303,13 +304,13 @@ def _window_is_borderless(window) -> bool:
     try:
         if bool(window.overrideredirect()):
             return True
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources._window_is_borderless", _exc)
     try:
         if str(window.attributes("-fullscreen")).lower() in {"1", "true"}:
             return True
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources._window_is_borderless", _exc)
     return False
 
 
@@ -346,16 +347,16 @@ def _schedule_auto_center(window) -> None:
         if bind_id is not None:
             try:
                 target.unbind("<Map>", bind_id)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("resources._schedule_auto_center._finish", _exc)
             target._center_map_bind = None
 
     def _cancel(_event=None):
         for job in jobs:
             try:
                 window.after_cancel(job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("resources._schedule_auto_center._cancel", _exc)
         jobs.clear()
 
     try:
@@ -368,8 +369,8 @@ def _schedule_auto_center(window) -> None:
 
         window._center_map_bind = window.bind("<Map>", _on_map, add="+")
         window.bind("<Destroy>", _cancel, add="+")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources._schedule_auto_center", _exc)
 
 
 def install_window_icon_hook() -> None:
@@ -398,8 +399,8 @@ def install_window_icon_hook() -> None:
             _schedule_auto_center(self)
 
         tk.Toplevel.__init__ = _toplevel_init
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources.install_window_icon_hook", _exc)
 
     try:
         import customtkinter as ctk
@@ -412,8 +413,8 @@ def install_window_icon_hook() -> None:
             _schedule_auto_center(self)
 
         ctk.CTkToplevel.__init__ = _ctk_init
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources.install_window_icon_hook", _exc)
 
 
 def _screen_work_area(window) -> tuple[int, int, int, int]:
@@ -432,8 +433,8 @@ def _screen_work_area(window) -> tuple[int, int, int, int]:
                     height = work.bottom - work.top
                     if width > 0 and height > 0:
                         return work.left, work.top, width, height
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("resources._screen_work_area", _exc)
         try:
             rect = _WinRECT()
             if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
@@ -441,8 +442,8 @@ def _screen_work_area(window) -> tuple[int, int, int, int]:
                 height = rect.bottom - rect.top
                 if width > 0 and height > 0:
                     return rect.left, rect.top, width, height
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("resources._screen_work_area", _exc)
 
     screen_width = window.winfo_screenwidth()
     screen_height = window.winfo_screenheight()
@@ -486,8 +487,8 @@ def center_window(window, parent=None) -> None:
         x = max(left, min(x, left + max(area_width - width, 0)))
         y = max(top, min(y, top + max(area_height - height, 0)))
         window.geometry(f"+{x}+{y}")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources.center_window", _exc)
 
 
 def present_tool_window(window) -> None:
@@ -514,18 +515,18 @@ def present_tool_window(window) -> None:
                 )
             else:
                 window.lift()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("resources.present_tool_window._bring_front", _exc)
 
     try:
         center_window(window)
         _bring_front()
         window.after_idle(_bring_front)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("resources.present_tool_window", _exc)
 
 
 try:
     install_window_icon_hook()
-except Exception:
-    pass
+except Exception as _exc:
+    log_swallowed("resources.module", _exc)

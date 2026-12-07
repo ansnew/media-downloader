@@ -1,3 +1,4 @@
+from app.config import log_swallowed
 import tkinter as tk
 import customtkinter as ctk
 import datetime
@@ -80,8 +81,8 @@ def _bring_to_front(win_key):
                 win.lift()
                 win.focus()
                 return True
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("gui._bring_to_front", _exc)
         _active_windows.pop(win_key, None)
     return False
 
@@ -90,22 +91,22 @@ def _track_window(win_key, win, on_close=None):
     apply_app_icon(win)
     try:
         win.after_idle(lambda w=win: center_app_window(w))
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("gui._track_window", _exc)
     _active_windows[win_key] = win
 
     def _close():
         if on_close is not None:
             try:
                 on_close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("gui._track_window._close", _exc)
         if _active_windows.get(win_key) is win:
             _active_windows.pop(win_key, None)
         try:
             win.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("gui._track_window._close", _exc)
 
     win.protocol("WM_DELETE_WINDOW", _close)
     return _close
@@ -1025,8 +1026,8 @@ def show_timer_alert(pet, break_over=False, label=""):
         try:
             if timer_win.winfo_exists():
                 parent = timer_win
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("gui.show_timer_alert", _exc)
     _show_alert(parent, pet, theme, accent, accent_hover, break_over=break_over, label=label)
 
 
@@ -1064,8 +1065,8 @@ def _animate_window_in(window, duration_ms=280, steps=12):
     except Exception:
         try:
             window.attributes("-alpha", 1.0)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("gui._animate_window_in", _exc)
 
 
 def _show_alert(win, pet, theme, accent, accent_hover, break_over=False, label=""):
@@ -1079,8 +1080,8 @@ def _show_alert(win, pet, theme, accent, accent_hover, break_over=False, label="
     alert.configure(fg_color=theme["bg"])
     try:
         center_app_window(alert)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("gui._show_alert", _exc)
 
     if break_over:
         message = "Break is over. Ready for the next block."

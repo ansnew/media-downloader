@@ -1,6 +1,7 @@
 """Read/write Anika assistant settings (shared with the Anika desktop assistant process)."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import json
 
@@ -35,8 +36,8 @@ def load_anika_config() -> dict:
             saved = json.load(handle)
         if isinstance(saved, dict):
             config.update(saved)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("anika_config.load_anika_config", _exc)
     return config
 
 

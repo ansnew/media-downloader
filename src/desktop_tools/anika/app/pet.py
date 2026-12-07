@@ -1,3 +1,4 @@
+from app.config import log_swallowed
 import tkinter as tk
 import ctypes
 import random
@@ -73,8 +74,8 @@ def get_idle_duration():
             ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii))
             millis = ctypes.windll.kernel32.GetTickCount() - lii.dwTime
             return millis / 1000.0
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.get_idle_duration", _exc)
     return 0.0
 
 
@@ -365,8 +366,8 @@ class DesktopPet(tk.Tk):
             return
         try:
             self.after_cancel(job)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet._cancel_after", _exc)
         setattr(self, attr, None)
 
     def _ensure_visible_for_alert(self, *, center=False):
@@ -379,16 +380,16 @@ class DesktopPet(tk.Tk):
             self.deiconify()
             self.wm_attributes("-topmost", True)
             self.lift()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet._ensure_visible_for_alert", _exc)
         if center:
             wl, wt, wr, wb = get_work_area()
             self.x = int((wl + wr) / 2 - self.width / 2)
             self.y = int((wt + wb) / 2 - self.height / 2)
             try:
                 self.geometry(f"+{self.x}+{self.y}")
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("pet.DesktopPet._ensure_visible_for_alert", _exc)
 
     # ─── Session Reminder ─────────────────────────────────────────────
     def _check_session_reminder(self):
@@ -426,8 +427,8 @@ class DesktopPet(tk.Tk):
         """Pick up break timing saved by the hub or another process."""
         try:
             self.pet_config.load()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet._poll_break_settings", _exc)
         signature = self._break_settings_tuple()
         if signature != self._break_settings_signature:
             self._break_settings_signature = signature
@@ -439,8 +440,8 @@ class DesktopPet(tk.Tk):
         self._cancel_after("_break_timer_job")
         try:
             self.pet_config.load()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet._start_break_timer", _exc)
         interval_mins = clamp_break_interval_mins(self.pet_config.get("break_interval_mins"))
         self._break_settings_signature = self._break_settings_tuple()
         if interval_mins > 0:
@@ -450,8 +451,8 @@ class DesktopPet(tk.Tk):
         """Anika pops up in the centre of screen to announce a break."""
         try:
             self.pet_config.load()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet._trigger_break_reminder", _exc)
         lang = self.pet_config.get("language")
         stay_secs = clamp_break_stay_secs(self.pet_config.get("break_stay_secs"))
         self._cancel_after("_break_stay_job")
@@ -489,8 +490,8 @@ class DesktopPet(tk.Tk):
                     task["reminded_at"] = now_iso
                 try:
                     save_tasks(tasks)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("pet.DesktopPet._check_task_reminders", _exc)
                 self._ensure_visible_for_alert()
                 lang = self.pet_config.get("language")
                 first = due[0].get("text") or "task"
@@ -514,8 +515,8 @@ class DesktopPet(tk.Tk):
                 self.show_speech_bubble(msg, color="#fde68a", duration=6000)
                 self.set_state("waving")
                 play_sound("alarm")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet._check_task_reminders", _exc)
         self.after(60 * 1000, self._check_task_reminders)
 
     # ─── Hourly clock ─────────────────────────────────────────────────
@@ -533,8 +534,8 @@ class DesktopPet(tk.Tk):
                     self._last_clock_hour = hour
             else:
                 self._last_clock_hour = time.localtime().tm_hour
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet._check_hourly_clock", _exc)
         self.after(20 * 1000, self._check_hourly_clock)
 
     # ─── User timer / clock ───────────────────────────────────────────
@@ -622,8 +623,8 @@ class DesktopPet(tk.Tk):
         if job:
             try:
                 self.after_cancel(job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("pet.DesktopPet._cancel_after_timer_job", _exc)
         self._user_timer["job"] = None
 
     def start_user_timer(self, seconds=None, *, pomodoro=None, is_break=None):
@@ -715,8 +716,8 @@ class DesktopPet(tk.Tk):
             from app.gui import show_timer_alert
 
             show_timer_alert(self, break_over=break_over, label=label)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet._show_timer_popup", _exc)
 
     # ─── Drag & Drop ─────────────────────────────────────────────────
     def _edge_hide_delay_ms(self) -> int:
@@ -815,8 +816,8 @@ class DesktopPet(tk.Tk):
         if self._drag_hidden_timer:
             try:
                 self.after_cancel(self._drag_hidden_timer)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("pet.DesktopPet._begin_side_edge_hide", _exc)
         self._drag_hidden_timer = self.after(self._edge_hide_delay_ms(), self._edge_hide_sneak_return)
 
     def _edge_hide_sneak_return(self) -> None:
@@ -873,8 +874,8 @@ class DesktopPet(tk.Tk):
         if self._drag_hidden_timer:
             try:
                 self.after_cancel(self._drag_hidden_timer)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("pet.DesktopPet.start_drag", _exc)
             self._drag_hidden_timer = None
         self.is_dragging = True
         self._drag_cursor_offscreen = False
@@ -1444,8 +1445,8 @@ class DesktopPet(tk.Tk):
         for cid in self.magic_circle_ids:
             try:
                 self.canvas.delete(cid)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("pet.DesktopPet._clear_magic_circle", _exc)
         self.magic_circle_ids = []
 
     # ─── Core Update Loop (60 FPS) ────────────────────────────────────
@@ -1495,8 +1496,8 @@ class DesktopPet(tk.Tk):
                 next_delay_ms = self._compute_loop_interval_ms()
         except (KeyboardInterrupt, tk.TclError):
             return
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet.update_loop", _exc)
 
         try:
             if self.winfo_exists():
@@ -1909,8 +1910,8 @@ class DesktopPet(tk.Tk):
             self._state_machine_tick()
         except (KeyboardInterrupt, tk.TclError):
             return
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet.state_machine_loop", _exc)
 
         try:
             if self.winfo_exists():
@@ -2294,8 +2295,8 @@ class DesktopPet(tk.Tk):
             tx1, ty1, tx2, ty2 = self.canvas.bbox(self.speech_text_id)
             bx1, by1 = tx1 - padding, ty1 - padding
             bx2, by2 = tx2 + padding, ty2 + padding
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet.show_speech_bubble", _exc)
 
         # Pointer triangle
         px = self.width / 2
@@ -2340,8 +2341,8 @@ class DesktopPet(tk.Tk):
             if cid:
                 try:
                     self.canvas.delete(cid)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("pet.DesktopPet.clear_speech_bubble", _exc)
                 setattr(self, attr, None)
 
     def _draw_rounded_rectangle(self, canvas, x1, y1, x2, y2, radius=10, **kwargs):
@@ -2448,12 +2449,12 @@ class DesktopPet(tk.Tk):
         self.particles.clear()
         try:
             self.win_detector.stop()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pet.DesktopPet.quit_app", _exc)
         if self._tray is not None:
             try:
                 self._tray.stop()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("pet.DesktopPet.quit_app", _exc)
         self.destroy()
         sys.exit(0)

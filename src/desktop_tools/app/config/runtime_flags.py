@@ -1,6 +1,7 @@
 """Runtime flags and domain policy helpers for desktop app behavior."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import json
 from pathlib import Path
@@ -33,7 +34,7 @@ DEFAULT_APP_FLAGS = {
         "record_finish": "Ctrl+Shift+S",
     },
     "versions": {
-        "media_downloader": "4.2.5",
+        "media_downloader": "4.2.6",
     },
     "paths": {
         "download_root_dirname": "AnsNewTech Downloads",
@@ -66,8 +67,8 @@ def load_app_flags(app_flags_path: Path = APP_FLAGS_PATH) -> dict:
                 loaded_flags = json.load(flag_file)
             if isinstance(loaded_flags, dict):
                 flags.update(loaded_flags)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("runtime_flags.load_app_flags", _exc)
     return flags
 
 
@@ -210,7 +211,7 @@ HOTKEY_ANIKA = get_hotkey_combo(
 HOTKEY_LINGOLEARN = get_hotkey_combo(APP_FLAGS, "lingolearn", "Ctrl+Shift+L")
 HOTKEY_RECORD_PAUSE = get_hotkey_combo(APP_FLAGS, "record_pause", "Ctrl+Shift+P")
 HOTKEY_RECORD_FINISH = get_hotkey_combo(APP_FLAGS, "record_finish", "Ctrl+Shift+S")
-APP_VERSION_MAIN = get_version_setting("media_downloader", "4.2.5")
+APP_VERSION_MAIN = get_version_setting("media_downloader", "4.2.6")
 DOWNLOAD_ROOT_DIRNAME = get_path_setting("download_root_dirname", "AnsNewTech Downloads")
 SCREEN_RECORDER_OUTPUT_DIRNAME = get_path_setting("screen_recorder_output_dirname", "YScreenRecorder")
 SCREENSHOT_DIM_ALPHA = _as_float(get_ui_setting("screenshot_dim_alpha", 0.42), 0.42, 0.05, 0.9)

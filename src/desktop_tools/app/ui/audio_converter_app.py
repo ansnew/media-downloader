@@ -1,3 +1,4 @@
+from desktop_tools.shared.crash_report import log_swallowed
 import os
 import subprocess
 import threading
@@ -746,14 +747,14 @@ def force_close_audio_converter_if_open() -> None:
         if getattr(window, "is_converting", False):
             try:
                 window.stop_queue()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("audio_converter_app.force_close_audio_converter_if_open", _exc)
         standalone = getattr(window, "_standalone_root", None)
         window.destroy()
         if standalone is not None:
             cleanup_hidden_root(standalone)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("audio_converter_app.force_close_audio_converter_if_open", _exc)
     audio_converter_window = None
 
 

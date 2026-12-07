@@ -1,3 +1,4 @@
+from app.config import log_swallowed
 import random
 import math
 
@@ -213,8 +214,8 @@ class Particle:
         if self.canvas_id:
             try:
                 self.canvas.delete(self.canvas_id)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("particles.Particle.destroy", _exc)
             self.canvas_id = None
 
 

@@ -1,6 +1,7 @@
 """Persistent manager for IDM-style direct download list handling."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 from dataclasses import asdict, dataclass
 import json
@@ -400,8 +401,8 @@ class DirectDownloadManager:
                     if path_value:
                         try:
                             Path(path_value).unlink(missing_ok=True)
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            log_swallowed("direct_download_manager.DirectDownloadManager.delete_record", _exc)
             self.records = [item for item in self.records if item.id != record_id]
             self._save()
         self._emit_change()
@@ -420,8 +421,8 @@ class DirectDownloadManager:
                             if path_value:
                                 try:
                                     Path(path_value).unlink(missing_ok=True)
-                                except Exception:
-                                    pass
+                                except Exception as _exc:
+                                    log_swallowed("direct_download_manager.DirectDownloadManager.clear_finished", _exc)
                 else:
                     keep_records.append(record)
             if removed:

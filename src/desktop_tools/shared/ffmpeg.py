@@ -1,11 +1,13 @@
 """Shared FFmpeg management for desktop tools."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
@@ -24,40 +26,71 @@ IS_WINDOWS = os.name == "nt"
 FFMPEG_DOWNLOAD_URLS = [
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
     "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
-    "https://github.com/GyanD/codexffmpeg/releases/download/2023-10-08-git-10a3e7e0f8/ffmpeg-2023-10-08-git-10a3e7e0f8-essentials_build.zip",
 ]
 FFMPEG_RELEASE_API_URL = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest"
 FFMPEG_WINGET_PACKAGE = "Gyan.FFmpeg"
 FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org"
 FFMPEG_BTBN_CHECKSUMS_URL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256"
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def _fetch_btbn_expected_sha256(download_url: str) -> str:
-    """Return the published SHA-256 hex digest for a BtbN FFmpeg archive, or '' if unavailable."""
-    if "BtbN/FFmpeg-Builds" not in str(download_url):
+def _parse_btbn_checksums(text: str, filename: str) -> str:
+    """Extract the lowercase SHA-256 hex digest for *filename* from BtbN's checksums.sha256."""
+    for line in str(text or "").splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[-1].lstrip("*") == filename:
+            digest = parts[0].lower()
+            if _SHA256_RE.match(digest):
+                return digest
+    return ""
+
+
+def _parse_single_sha256(text: str) -> str:
+    """Extract a single lowercase SHA-256 hex digest from a `.sha256` response body."""
+    tokens = str(text or "").strip().split()
+    if not tokens:
         return ""
-    filename = Path(str(download_url).split("?", 1)[0]).name
-    if not filename:
+    digest = tokens[0].lower()
+    return digest if _SHA256_RE.match(digest) else ""
+
+
+def _fetch_expected_ffmpeg_sha256(download_url: str) -> str:
+    """Return the official SHA-256 hex digest for a supported FFmpeg mirror, or '' if unavailable."""
+    url_str = str(download_url or "")
+    base_url = url_str.split("?", 1)[0]
+    checksum_url = ""
+    filename = Path(base_url).name
+
+    if "BtbN/FFmpeg-Builds" in url_str:
+        if not filename:
+            return ""
+        checksum_url = FFMPEG_BTBN_CHECKSUMS_URL
+    elif "www.gyan.dev/ffmpeg/builds/" in url_str:
+        checksum_url = f"{base_url}.sha256"
+    else:
         return ""
+
     resp = None
     try:
-        resp = open_validated_stream(FFMPEG_BTBN_CHECKSUMS_URL, allowed_hosts=RELEASE_HOSTS, max_hops=6, timeout=12)
+        resp = open_validated_stream(checksum_url, allowed_hosts=RELEASE_HOSTS, max_hops=6, timeout=12)
         if resp is None or not resp.ok:
             return ""
-        text = resp.text
-        for line in text.splitlines():
-            parts = line.strip().split()
-            if len(parts) >= 2 and parts[-1].lstrip("*") == filename and len(parts[0]) == 64:
-                return parts[0].lower()
-    except Exception:
+        if "BtbN/FFmpeg-Builds" in url_str:
+            return _parse_btbn_checksums(resp.text, filename)
+        return _parse_single_sha256(resp.text)
+    except Exception as _exc:
+        log_swallowed("ffmpeg.fetch_checksum", _exc)
         return ""
     finally:
         if resp is not None:
             try:
                 resp.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("ffmpeg._fetch_expected_ffmpeg_sha256", _exc)
     return ""
+
+
+_fetch_btbn_expected_sha256 = _fetch_expected_ffmpeg_sha256
 
 
 def get_ffmpeg_install_help() -> str:
@@ -354,10 +387,18 @@ def download_managed_ffmpeg(logger=None, progress_callback=None, release_tag: st
         return None, None
 
     for download_url in FFMPEG_DOWNLOAD_URLS:
+        response = None
         try:
             if logger:
                 logger(f"Downloading FFmpeg into: {ffmpeg_dir}")
                 logger(f"Attempting to download FFmpeg from: {download_url}")
+
+            expected_sha = _fetch_expected_ffmpeg_sha256(download_url)
+            if not expected_sha:
+                raise RuntimeError(
+                    "Official SHA-256 checksum could not be retrieved; refusing unverified FFmpeg download."
+                )
+
             _report_download_progress(progress_callback, "Starting FFmpeg download...", None)
 
             response = open_validated_stream(
@@ -398,17 +439,15 @@ def download_managed_ffmpeg(logger=None, progress_callback=None, release_tag: st
                         )
 
             if total_size and downloaded != total_size:
+                zip_path.unlink(missing_ok=True)
                 raise RuntimeError(f"Incomplete FFmpeg download ({downloaded}/{total_size} bytes).")
 
-            # Verify SHA-256 when downloading from BtbN (which publishes checksums.sha256)
-            expected_sha = _fetch_btbn_expected_sha256(download_url)
-            if expected_sha:
-                actual_sha = zip_hasher.hexdigest().lower()
-                if actual_sha != expected_sha.lower():
-                    zip_path.unlink(missing_ok=True)
-                    raise RuntimeError("SHA-256 checksum mismatch on downloaded FFmpeg archive.")
-                if logger:
-                    logger(f"FFmpeg archive SHA-256 verified ({actual_sha[:12]}...).")
+            actual_sha = zip_hasher.hexdigest().lower()
+            if actual_sha != expected_sha.lower():
+                zip_path.unlink(missing_ok=True)
+                raise RuntimeError("SHA-256 checksum mismatch on downloaded FFmpeg archive.")
+            if logger:
+                logger(f"FFmpeg archive SHA-256 verified ({actual_sha[:12]}...).")
 
             if progress_callback:
                 _report_download_progress(progress_callback, "Extracting FFmpeg files...", None)
@@ -442,6 +481,12 @@ def download_managed_ffmpeg(logger=None, progress_callback=None, release_tag: st
         except Exception as exc:
             if logger:
                 logger(f"Error downloading FFmpeg from {download_url}: {exc}")
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                except Exception as _exc:
+                    log_swallowed("ffmpeg.download_managed_ffmpeg.close", _exc)
 
     return None, None
 

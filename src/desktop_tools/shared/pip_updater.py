@@ -11,6 +11,7 @@ the threading and progress reporting around run_library_sync().
 """
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import hashlib
 import json
@@ -70,8 +71,8 @@ def clear_broken_ytdlp_override() -> None:
     try:
         if override_dir.exists():
             shutil.rmtree(override_dir, ignore_errors=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("pip_updater.clear_broken_ytdlp_override", _exc)
 
 # Packages the hub keeps current. verify_snippet runs in a fresh interpreter
 # because the app process has already imported (and cached) the old module.
@@ -354,8 +355,8 @@ def _current_loaded_ytdlp_version() -> str | None:
         ver = getattr(getattr(yt_dlp, "version", None), "__version__", None)
         if ver:
             return str(ver).strip()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("pip_updater._current_loaded_ytdlp_version", _exc)
     return installed_version("yt-dlp")
 
 
@@ -481,8 +482,8 @@ def update_packaged_ytdlp(log: LogFn = _noop_log) -> dict:
         if not override_dir.exists() and backup_dir.exists():
             try:
                 backup_dir.rename(override_dir)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("pip_updater.update_packaged_ytdlp", _exc)
         return summary
     finally:
         try:

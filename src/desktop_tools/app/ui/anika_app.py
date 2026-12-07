@@ -1,6 +1,7 @@
 """Launch the Anika desktop assistant in an isolated subprocess."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import os
 import subprocess
@@ -109,8 +110,8 @@ def _animate_alert_in(dialog, *, duration_ms: int = 180, steps: int = 9) -> None
     except Exception:
         try:
             dialog.attributes("-alpha", 1.0)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("anika_app._animate_alert_in", _exc)
 
 
 def _show_message(parent, title: str, message: str, *, kind: str = "info") -> None:
@@ -126,8 +127,8 @@ def _show_message(parent, title: str, message: str, *, kind: str = "info") -> No
             try:
                 if _ANIKA_ALERT_WINDOW.winfo_exists():
                     _ANIKA_ALERT_WINDOW.destroy()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("anika_app._show_message", _exc)
             _ANIKA_ALERT_WINDOW = None
 
         is_error = kind == "error"
@@ -146,12 +147,12 @@ def _show_message(parent, title: str, message: str, *, kind: str = "info") -> No
         dialog.attributes("-topmost", True)
         try:
             dialog.attributes("-alpha", 0.0)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("anika_app._show_message", _exc)
         try:
             apply_window_icon(dialog, app_id="needyamin.media_downloader")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("anika_app._show_message", _exc)
 
         def _close(_event=None) -> None:
             global _ANIKA_ALERT_WINDOW
@@ -159,8 +160,8 @@ def _show_message(parent, title: str, message: str, *, kind: str = "info") -> No
                 _ANIKA_ALERT_WINDOW = None
             try:
                 dialog.destroy()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("anika_app._show_message._close", _exc)
 
         card = tk.Frame(
             dialog,
@@ -245,8 +246,8 @@ def _show_message(parent, title: str, message: str, *, kind: str = "info") -> No
             y = (dialog.winfo_screenheight() - dh) // 2
         dialog.geometry(f"{dw}x{dh}+{int(x)}+{int(y)}")
         dialog.after(15, lambda: _animate_alert_in(dialog))
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("anika_app._show_message", _exc)
 
 
 def _bring_process_to_front(pid: int) -> bool:
@@ -409,5 +410,5 @@ def terminate_anika() -> None:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("anika_app.terminate_anika", _exc)

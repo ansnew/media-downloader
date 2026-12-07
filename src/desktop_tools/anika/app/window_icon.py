@@ -1,6 +1,7 @@
 """Apply the Media Downloader app icon to Anika windows."""
 
 from __future__ import annotations
+from app.config import log_swallowed
 
 import sys
 from pathlib import Path
@@ -21,8 +22,8 @@ def resolve_app_icon_path() -> Path:
         candidate = get_asset_path("needyamin.ico")
         if candidate.exists():
             return candidate
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("window_icon.resolve_app_icon_path", _exc)
 
     here = Path(__file__).resolve()
     exe_dir = Path(sys.executable).resolve().parent
@@ -48,8 +49,8 @@ def apply_app_icon(window) -> Path:
         from desktop_tools.shared.resources import apply_window_icon
 
         return apply_window_icon(window)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("window_icon.apply_app_icon", _exc)
 
     icon_path = resolve_app_icon_path()
     if window is None:
@@ -59,8 +60,8 @@ def apply_app_icon(window) -> Path:
             import ctypes
 
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("needyamin.media_downloader")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("window_icon.apply_app_icon", _exc)
     if icon_path.is_file():
         try:
             from PIL import Image, ImageTk
@@ -68,8 +69,8 @@ def apply_app_icon(window) -> Path:
             photo = ImageTk.PhotoImage(Image.open(icon_path))
             window.iconphoto(True, photo)
             window._shared_icon_photo = photo
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("window_icon.apply_app_icon", _exc)
         try:
             if sys.platform.startswith("win"):
                 window.iconbitmap(default=str(icon_path))
@@ -78,13 +79,13 @@ def apply_app_icon(window) -> Path:
         except Exception:
             try:
                 window.iconbitmap(str(icon_path))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("window_icon.apply_app_icon", _exc)
         try:
             window.after_idle(lambda w=window, path=icon_path: _reapply(w, path))
             window.after(250, lambda w=window, path=icon_path: _reapply(w, path))
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("window_icon.apply_app_icon", _exc)
     return icon_path
 
 
@@ -96,8 +97,8 @@ def center_app_window(window) -> None:
 
         center_window(window)
         return
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("window_icon.center_app_window", _exc)
     try:
         window.update_idletasks()
         width = window.winfo_width() or window.winfo_reqwidth()
@@ -107,8 +108,8 @@ def center_app_window(window) -> None:
         x = max(0, (screen_width - width) // 2)
         y = max(0, (screen_height - height) // 2)
         window.geometry(f"{width}x{height}+{x}+{y}")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("window_icon.center_app_window", _exc)
 
 
 def _reapply(window, icon_path: Path) -> None:
@@ -116,8 +117,8 @@ def _reapply(window, icon_path: Path) -> None:
         if not window.winfo_exists() or not icon_path.is_file():
             return
         window.iconbitmap(str(icon_path))
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("window_icon._reapply", _exc)
 
 
 def install_app_icon_hook() -> None:
@@ -127,8 +128,8 @@ def install_app_icon_hook() -> None:
 
         install_window_icon_hook()
         return
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("window_icon.install_app_icon_hook", _exc)
 
     if getattr(install_app_icon_hook, "_installed", False):
         return
@@ -143,12 +144,12 @@ def install_app_icon_hook() -> None:
             apply_app_icon(self)
             try:
                 self.after_idle(lambda w=self: center_app_window(w))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("window_icon.install_app_icon_hook._init", _exc)
 
         tk.Toplevel.__init__ = _init
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("window_icon.install_app_icon_hook", _exc)
     try:
         import customtkinter as ctk
 
@@ -159,9 +160,9 @@ def install_app_icon_hook() -> None:
             apply_app_icon(self)
             try:
                 self.after_idle(lambda w=self: center_app_window(w))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("window_icon.install_app_icon_hook._ctk_init", _exc)
 
         ctk.CTkToplevel.__init__ = _ctk_init
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("window_icon.install_app_icon_hook", _exc)

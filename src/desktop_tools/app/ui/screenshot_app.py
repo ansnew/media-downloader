@@ -1,6 +1,7 @@
 """YScreenshot screenshot overlay with a compact floating toolbar."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import ctypes
 import io
@@ -198,13 +199,13 @@ class ScreenshotOverlay(tk.Toplevel):
         for app_root in roots:
             try:
                 self._capture_privacy_targets.extend(set_app_windows_capture_exclusion(app_root, True))
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._hide_app_windows_for_capture", _exc)
             candidates = [app_root]
             try:
                 candidates.extend(app_root.winfo_children())
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._hide_app_windows_for_capture", _exc)
             for win in candidates:
                 if win is self or id(win) in seen:
                     continue
@@ -218,20 +219,20 @@ class ScreenshotOverlay(tk.Toplevel):
                     if prev_state != "withdrawn":
                         self._hidden_app_windows.append((win, prev_state))
                         win.withdraw()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("screenshot_app.ScreenshotOverlay._hide_app_windows_for_capture", _exc)
         if self._hidden_app_windows:
             try:
                 (roots[0]).update()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._hide_app_windows_for_capture", _exc)
             # Wait past Windows' ~350 ms menu-selection fade animation so the
             # clicked "Tools -> YScreenshot" menu strip is completely gone.
             time.sleep(0.42)
             try:
                 (roots[0]).update()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._hide_app_windows_for_capture", _exc)
 
     def _capture_screen(self):
         try:
@@ -603,8 +604,8 @@ class ScreenshotOverlay(tk.Toplevel):
                 self.canvas.configure(cursor="dotbox")
             else:
                 self.canvas.configure(cursor="crosshair")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("screenshot_app.ScreenshotOverlay.select_tool", _exc)
         self._sync_text_editor_style()
         self._refresh_toolbar_state()
         self._draw_selected_action_outline()
@@ -714,19 +715,19 @@ class ScreenshotOverlay(tk.Toplevel):
         if self._text_focus_job is not None:
             try:
                 self.after_cancel(self._text_focus_job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._destroy_text_editor", _exc)
             self._text_focus_job = None
         if self.text_editor_window is not None:
             try:
                 self.canvas.delete(self.text_editor_window)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._destroy_text_editor", _exc)
         if self.text_editor is not None:
             try:
                 self.text_editor.destroy()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._destroy_text_editor", _exc)
         self.text_editor = None
         self.text_editor_window = None
         self.text_editor_origin = None
@@ -818,8 +819,8 @@ class ScreenshotOverlay(tk.Toplevel):
             if job is not None:
                 try:
                     self.after_cancel(job)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("screenshot_app.ScreenshotOverlay._cancel_scheduled_redraws", _exc)
                 setattr(self, attr, None)
 
     def _clear_selection_items(self):
@@ -841,8 +842,8 @@ class ScreenshotOverlay(tk.Toplevel):
         if self._redraw_job is not None:
             try:
                 self.after_cancel(self._redraw_job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._redraw_selection_image", _exc)
             self._redraw_job = None
 
         if self.selection_box is None:
@@ -934,8 +935,8 @@ class ScreenshotOverlay(tk.Toplevel):
         try:
             if self.canvas.cget("cursor") != cursor:
                 self.canvas.configure(cursor=cursor)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("screenshot_app.ScreenshotOverlay._on_hover_motion", _exc)
 
     def _update_selection_chrome(self):
         """Update selection border, dimension label, and 8 resize handles in-place (0 ms)."""
@@ -1475,8 +1476,8 @@ class ScreenshotOverlay(tk.Toplevel):
         if self._selected_outline_item is not None:
             try:
                 self.canvas.delete(self._selected_outline_item)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._draw_selected_action_outline", _exc)
             self._selected_outline_item = None
         if self.active_tool != "move":
             return
@@ -1729,8 +1730,8 @@ class ScreenshotOverlay(tk.Toplevel):
                 WS_EX_NOACTIVATE = 0x08000000
                 ex = ctypes.windll.user32.GetWindowLongW(hwnd_hud, GWL_EXSTYLE)
                 ctypes.windll.user32.SetWindowLongW(hwnd_hud, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("screenshot_app.ScreenshotOverlay.start_scroll_capture", _exc)
 
         stop_flag = {"stopped": False}
         hud_var = tk.StringVar(value="Scrolling capture… 0 frames")
@@ -1779,8 +1780,8 @@ class ScreenshotOverlay(tk.Toplevel):
                     root_hwnd = user32.GetAncestor(target_hwnd, 2) or target_hwnd  # GA_ROOT = 2
                     user32.SetForegroundWindow(root_hwnd)
                 user32.SetCursorPos(center_x, center_y)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay.start_scroll_capture._focus_target_under_selection", _exc)
 
         def _send_win32_scroll(notches: int = 4, send_pagedown: bool = False):
             if not sys.platform.startswith("win"):
@@ -1852,14 +1853,14 @@ class ScreenshotOverlay(tk.Toplevel):
                     )
                     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
                     time.sleep(0.025)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay.start_scroll_capture._send_win32_scroll", _exc)
 
         def _finish():
             try:
                 hud.destroy()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay.start_scroll_capture._finish", _exc)
             stitched = stitch_scrolling_frames(frames) if frames else self._render_selection_crop().convert("RGB")
             parent_win = self.parent_window
             self.on_close()
@@ -1999,8 +2000,8 @@ class ScreenshotOverlay(tk.Toplevel):
         for widget in getattr(self, "_capture_privacy_targets", []) or []:
             try:
                 set_widget_capture_exclusion(widget, False)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._restore_capture_privacy", _exc)
         self._capture_privacy_targets = []
         for win, prev_state in getattr(self, "_hidden_app_windows", []) or []:
             try:
@@ -2009,11 +2010,11 @@ class ScreenshotOverlay(tk.Toplevel):
                     if prev_state == "zoomed":
                         try:
                             win.state("zoomed")
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            log_swallowed("screenshot_app.ScreenshotOverlay._restore_capture_privacy", _exc)
                     force_window_repaint(win)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("screenshot_app.ScreenshotOverlay._restore_capture_privacy", _exc)
         self._hidden_app_windows = []
 
     def on_close(self):
@@ -2347,8 +2348,8 @@ def force_close_screenshot_if_open() -> None:
         window.destroy()
         if standalone is not None:
             cleanup_hidden_root(standalone)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("screenshot_app.force_close_screenshot_if_open", _exc)
     screenshot_window = None
 
 

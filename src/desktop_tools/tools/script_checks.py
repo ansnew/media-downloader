@@ -1,6 +1,7 @@
 """Compile and sanity-check every project Python script."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import compileall
 import subprocess
@@ -56,8 +57,8 @@ def check_anika_settings_window() -> None:
     finally:
         try:
             root.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("script_checks.check_anika_settings_window", _exc)
     print("OK integration: open_anika_settings window")
 
 

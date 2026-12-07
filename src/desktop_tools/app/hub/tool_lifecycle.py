@@ -1,6 +1,7 @@
 """Close desktop tools launched from the Media Downloader hub."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 
 def close_all_hub_tools() -> None:
@@ -30,5 +31,5 @@ def close_all_hub_tools() -> None:
     ):
         try:
             closer()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("tool_lifecycle.close_all_hub_tools", _exc)

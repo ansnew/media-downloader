@@ -1,6 +1,7 @@
 """Unit and smoke checks for the Screen OCR tool."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import sys
 import tkinter as tk
@@ -43,8 +44,8 @@ def check_ocr_result_ui() -> None:
     except Exception:
         try:
             root.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("ocr_checks.check_ocr_result_ui", _exc)
         raise
     print("OK ocr: result UI builds cleanly")
 

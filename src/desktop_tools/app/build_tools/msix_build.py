@@ -1,6 +1,7 @@
 """Package the Windows hub build as an MSIX for Microsoft Store / sideload."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import json
 import os
@@ -38,10 +39,10 @@ def read_package_version() -> str:
         parts = ["2", "0", "0"]
         try:
             flags = json.loads(APP_FLAGS_PATH.read_text(encoding="utf-8"))
-            raw = str(flags.get("versions", {}).get("media_downloader") or "4.2.5")
+            raw = str(flags.get("versions", {}).get("media_downloader") or "4.2.6")
             parts = raw.lstrip("v").split(".")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("msix_build.read_package_version", _exc)
     numbers = [(part if part.isdigit() else "0") for part in parts[:4]]
     while len(numbers) < 4:
         numbers.append("0")

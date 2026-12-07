@@ -1,8 +1,56 @@
 import os
 import json
 import random
+import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
+
+_ANIKA_LOG_LOCK = threading.Lock()
+_ANIKA_LAST_LOGGED: dict[tuple[str, str], float] = {}
+_ANIKA_LOG_COOLDOWN_SECONDS = 5.0
+_ANIKA_MAX_DEBUG_LOG_BYTES = 2 * 1024 * 1024
+_SHARED_LOG_SWALLOWED = None
+
+
+def log_swallowed(context: str, exc: BaseException) -> None:
+    """Log a swallowed exception to `debug.log` (delegating to shared crash_report when available)."""
+    global _SHARED_LOG_SWALLOWED
+    if _SHARED_LOG_SWALLOWED is None:
+        try:
+            from desktop_tools.shared.crash_report import log_swallowed as _shared_fn
+            _SHARED_LOG_SWALLOWED = _shared_fn
+        except ImportError:
+            _SHARED_LOG_SWALLOWED = False
+
+    if _SHARED_LOG_SWALLOWED:
+        _SHARED_LOG_SWALLOWED(context, exc)
+        return
+
+    try:
+        key = (context, type(exc).__name__)
+        now = time.monotonic()
+        with _ANIKA_LOG_LOCK:
+            last = _ANIKA_LAST_LOGGED.get(key)
+            if last is not None and (now - last) < _ANIKA_LOG_COOLDOWN_SECONDS:
+                return
+            _ANIKA_LAST_LOGGED[key] = now
+            local_app_data = os.environ.get("LOCALAPPDATA")
+            base = (Path(local_app_data) / "Media Downloader") if local_app_data else (Path.home() / ".media_downloader")
+            base.mkdir(parents=True, exist_ok=True)
+            log_path = base / "debug.log"
+            if log_path.exists() and log_path.stat().st_size >= _ANIKA_MAX_DEBUG_LOG_BYTES:
+                backup = log_path.with_suffix(".log.1")
+                if backup.exists():
+                    backup.unlink(missing_ok=True)
+                log_path.replace(backup)
+            stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            thread_name = threading.current_thread().name
+            entry = f"[{stamp}] [{thread_name}] {context}: {type(exc).__name__}: {exc}\n"
+            with open(log_path, "a", encoding="utf-8", errors="replace") as handle:
+                handle.write(entry)
+    except OSError:
+        pass
 
 # App directories
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -296,11 +344,7 @@ class SessionMemory:
                     data = json.load(f)
                     self.interaction_count = data.get("total_interactions", 0)
             except Exception as exc:
-                try:
-                    from desktop_tools.shared.crash_report import log_swallowed
-                    log_swallowed("anika.session.load", exc)
-                except Exception:
-                    pass
+                log_swallowed("anika.session.load", exc)
 
     def save(self):
         try:
@@ -309,11 +353,7 @@ class SessionMemory:
                 raise ValueError("Session path contains traversal segments")
             session_path.write_text(json.dumps({"total_interactions": self.interaction_count}), encoding="utf-8")
         except Exception as exc:
-            try:
-                from desktop_tools.shared.crash_report import log_swallowed
-                log_swallowed("anika.session.save", exc)
-            except Exception:
-                pass
+            log_swallowed("anika.session.save", exc)
 
     def record_interaction(self):
         import time

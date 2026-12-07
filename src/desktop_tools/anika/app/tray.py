@@ -2,6 +2,7 @@
 tray.py — System tray icon for Anika using pystray.
 Runs in a background thread. Provides Show/Hide/Quit.
 """
+from app.config import log_swallowed
 import threading
 from PIL import Image, ImageDraw
 
@@ -124,5 +125,5 @@ class TrayIcon:
         if self._icon:
             try:
                 self._icon.stop()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("tray.TrayIcon.stop", _exc)

@@ -314,7 +314,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "4.2.5"
+    APP_VERSION_MAIN = "4.2.6"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150
@@ -464,8 +464,8 @@ def setup_debugging():
         error_msg = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
         try:
             write_crash_report(exc_type, exc_value, exc_traceback, source="media_download.excepthook")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.setup_debugging.global_exception_handler", _exc)
         if DEBUG_MODE:
             debug_print(f"\n[CRITICAL ERROR]:\n{error_msg}")
         
@@ -473,8 +473,8 @@ def setup_debugging():
         # a modal dialog when the main Tk window is actually mapped and visible.
         try:
             sys.__stderr__.write(error_msg)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.setup_debugging.global_exception_handler", _exc)
         try:
             if (
                 'messagebox' in globals()
@@ -484,8 +484,8 @@ def setup_debugging():
             ):
                 messagebox.showerror("Critical Error", 
                     f"An unexpected error occurred: {exc_value}\n\nSee crash log in %LOCALAPPDATA%\\Media Downloader for details.")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.setup_debugging.global_exception_handler", _exc)
     
     # Install the exception handler
     sys.excepthook = global_exception_handler
@@ -645,8 +645,8 @@ def load_app_settings():
             SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
             settings_path = Path(SETTINGS_FILE).resolve()
             settings_path.write_text(json.dumps(settings, indent=2), encoding='utf-8')
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.load_app_settings", _exc)
     settings['video_quality'] = settings.get('video_quality') if settings.get('video_quality') in VALID_VIDEO_QUALITIES else 'best'
     settings['audio_quality'] = settings.get('audio_quality') if settings.get('audio_quality') in VALID_AUDIO_QUALITIES else '320'
     settings['format'] = settings.get('format') if settings.get('format') in VALID_FORMATS else 'mp4'
@@ -682,8 +682,8 @@ def download_ffmpeg():
             if message_label:
                 try:
                     message_label.config(text=message)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("media_download.download_ffmpeg.update_status", _exc)
 
         ffmpeg_path, ffprobe_path = download_managed_ffmpeg(logger=ffmpeg_log, progress_callback=update_status)
         if ffmpeg_path and ffprobe_path:
@@ -955,8 +955,8 @@ def _is_startup_approved_disabled(name: str) -> bool:
             return False
         finally:
             key.Close()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download._is_startup_approved_disabled", _exc)
     return False
 
 
@@ -972,8 +972,8 @@ def _clear_startup_approved_override(name: str) -> None:
             pass
         finally:
             key.Close()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download._clear_startup_approved_override", _exc)
 
 
 def _autostart_command():
@@ -1159,6 +1159,8 @@ def _acquire_single_instance_or_focus() -> bool:
     global _SINGLE_INSTANCE_MUTEX, _SHOW_REQUEST_EVENT
     if not IS_WINDOWS:
         return True
+    if os.environ.get("MEDIA_DOWNLOADER_ALLOW_MULTI_INSTANCE") == "1":
+        return True
     try:
         _setup_single_instance_win32_prototypes()
         kernel32 = ctypes.windll.kernel32
@@ -1174,15 +1176,15 @@ def _acquire_single_instance_or_focus() -> bool:
                     user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
                     user32.AllowSetForegroundWindow.restype = wintypes.BOOL
                     user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("media_download._acquire_single_instance_or_focus", _exc)
                 try:
                     event = kernel32.OpenEventW(_EVENT_MODIFY_STATE, False, _SHOW_REQUEST_EVENT_NAME)
                     if event:
                         kernel32.SetEvent(event)
                         kernel32.CloseHandle(event)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("media_download._acquire_single_instance_or_focus", _exc)
                 return False
 
             # Primary instance: create the show-request event later launches
@@ -1191,10 +1193,10 @@ def _acquire_single_instance_or_focus() -> bool:
                 event = kernel32.CreateEventW(None, True, False, _SHOW_REQUEST_EVENT_NAME)
                 if event:
                     _SHOW_REQUEST_EVENT = event
-            except Exception:
-                pass
-    except Exception:
-        pass
+            except Exception as _exc:
+                log_swallowed("media_download._acquire_single_instance_or_focus", _exc)
+    except Exception as _exc:
+        log_swallowed("media_download._acquire_single_instance_or_focus", _exc)
     return True
 
 
@@ -1209,10 +1211,10 @@ def _release_single_instance_handles() -> None:
             if handle:
                 try:
                     kernel32.CloseHandle(handle)
-                except Exception:
-                    pass
-    except Exception:
-        pass
+                except Exception as _exc:
+                    log_swallowed("media_download._release_single_instance_handles", _exc)
+    except Exception as _exc:
+        log_swallowed("media_download._release_single_instance_handles", _exc)
     _SHOW_REQUEST_EVENT = None
     _SINGLE_INSTANCE_MUTEX = None
 
@@ -1225,13 +1227,13 @@ def _poll_show_request():
             if int(kernel32.WaitForSingleObject(_SHOW_REQUEST_EVENT, 0)) == _WAIT_OBJECT_0:
                 kernel32.ResetEvent(_SHOW_REQUEST_EVENT)
                 show_window()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download._poll_show_request", _exc)
     try:
         if root.winfo_exists():
             root.after(150, _poll_show_request)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download._poll_show_request", _exc)
 
 def get_update_headers():
     """Common headers for GitHub release requests."""
@@ -1449,14 +1451,14 @@ def focus_url_entry(select_existing=False):
     """Bring focus back to the main URL field."""
     try:
         root.deiconify()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.focus_url_entry", _exc)
 
     try:
         root.lift()
         root.focus_force()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.focus_url_entry", _exc)
 
     if 'url_entry' not in globals():
         return
@@ -1466,8 +1468,8 @@ def focus_url_entry(select_existing=False):
         if select_existing:
             url_entry.selection_range(0, tk.END)
         url_entry.icursor(tk.END)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.focus_url_entry", _exc)
 
 
 def close_url_dialog_and_focus():
@@ -1489,8 +1491,8 @@ def paste_clipboard_into_url_entry():
             url_entry.delete(0, tk.END)
             url_entry.insert(0, clipboard_text)
             schedule_url_preview_refresh()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.paste_clipboard_into_url_entry", _exc)
 
     close_url_dialog_and_focus()
 
@@ -1700,8 +1702,8 @@ def _last_update_check_label():
         if UPDATE_CHECK_FILE.exists():
             last_check = float(UPDATE_CHECK_FILE.read_text(encoding="utf-8").strip())
             return time.ctime(last_check)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download._last_update_check_label", _exc)
     return "Not checked yet"
 
 
@@ -1912,8 +1914,8 @@ if __name__ == "__main__" and not _acquire_single_instance_or_focus():
 # binds the taskbar icon to python.exe.
 try:
     set_windows_app_user_model_id("needyamin.media_downloader")
-except Exception:
-    pass
+except Exception as _exc:
+    log_swallowed("media_download.module", _exc)
 
 root = tk.Tk()
 root.withdraw()
@@ -1923,8 +1925,8 @@ root.minsize(760, 740)
 root.configure(bg=THEME['bg'])
 try:
     ICON_PATH = apply_window_icon(root, app_id="needyamin.media_downloader")
-except Exception:
-    pass
+except Exception as _exc:
+    log_swallowed("media_download.module", _exc)
 
 # Watch for show requests from later launches and reveal the window through
 # the clean Tk path (deiconify/lift/focus/repaint) instead of raw Win32 calls.
@@ -2179,8 +2181,8 @@ def load_profile_avatar(size=144):
         avatar_path = get_asset_path("needyamin.jpg")
         if avatar_path.exists():
             return prepare_profile_avatar(Image.open(avatar_path), size=size)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.load_profile_avatar", _exc)
     return create_default_profile_avatar(size=size)
 
 def create_link_label(master, text, url, bg):
@@ -2962,8 +2964,8 @@ def show_action_button(widget):
                 widget.pack(**pack_kwargs)
             else:
                 widget.pack_configure(**pack_kwargs)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.show_action_button", _exc)
 
 def hide_action_button(widget):
     """Hide an action button without losing its layout metadata."""
@@ -2972,8 +2974,8 @@ def hide_action_button(widget):
             widget.grid_remove()
         elif widget.winfo_manager() == 'pack':
             widget.pack_forget()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.hide_action_button", _exc)
 
 def refresh_action_rows():
     """Keep the primary row full width and the secondary row centered when visible."""
@@ -2992,8 +2994,8 @@ def refresh_action_rows():
                     secondary_actions_row.grid(row=1, column=0, pady=(10, 0))
             else:
                 secondary_actions_row.grid_remove()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.refresh_action_rows", _exc)
 
 def show_progress_section(mode):
     """Show only the requested progress section."""
@@ -3018,8 +3020,8 @@ def show_progress_section(mode):
                 else:
                     if widget.winfo_manager() == 'grid':
                         widget.grid_remove()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.show_progress_section", _exc)
 
 _dep_jobs = set()
 dep_progress_panel = None
@@ -3134,8 +3136,8 @@ def enable_buttons():
         if manager is not None:
             manager.start_next_download()
         refresh_action_rows()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.enable_buttons", _exc)
 
 def disable_buttons():
     """Disable the standard download buttons while a site download is active."""
@@ -3155,8 +3157,8 @@ def disable_buttons():
             cancel_btn.config(state='normal', text="✖ Cancel Download")
             show_action_button(cancel_btn)
         refresh_action_rows()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.disable_buttons", _exc)
 
 def update_direct_download_controls():
     """Keep direct-download controls in sync with the current task state."""
@@ -3192,8 +3194,8 @@ def update_direct_download_controls():
             enable_buttons()
             return
         refresh_action_rows()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.update_direct_download_controls", _exc)
 
 def direct_download_log(message):
     """Log direct-download messages with a dedicated prefix."""
@@ -3452,8 +3454,8 @@ def update_download_list_action_states():
         if widget_name in globals() and globals()[widget_name] is not None:
             try:
                 globals()[widget_name].config(state=state)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("media_download.update_download_list_action_states", _exc)
 
 
 def on_download_list_selection_change(event=None):
@@ -3471,8 +3473,8 @@ def on_download_list_selection_change(event=None):
         try:
             pct = 100.0 if (record and record.state == "completed") else (record.progress_percent if record else 0.0)
             download_list_selected_bar["value"] = pct
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.on_download_list_selection_change", _exc)
     update_download_list_action_states()
 
 
@@ -3513,8 +3515,8 @@ def _refresh_idm_sidebar_counts(all_records):
                 if cat_tree.exists(download_list_filter_key) and cat_tree.selection() != (download_list_filter_key,):
                     cat_tree.selection_set(download_list_filter_key)
                 return
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download._refresh_idm_sidebar_counts", _exc)
 
     for key, title in labels:
         btn = download_list_sidebar_buttons.get(key)
@@ -3529,8 +3531,8 @@ def _refresh_idm_sidebar_counts(all_records):
                 fg=THEME["secondary"] if active else THEME["fg"],
                 font=("Segoe UI", 9, "bold" if active else "normal"),
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download._refresh_idm_sidebar_counts", _exc)
 
 
 def _sort_download_records(records):
@@ -3743,8 +3745,8 @@ def copy_selected_download_url():
     try:
         pyperclip.copy(record.url)
         log("Copied download URL to clipboard.")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.copy_selected_download_url", _exc)
 
 
 def show_selected_download_properties():
@@ -3885,8 +3887,8 @@ def _preview_direct_url_meta(url: str) -> str:
             else:
                 cat = "File"
             return f"Detected {cat}:  {fname}"
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download._preview_direct_url_meta", _exc)
     return "Direct HTTP/HTTPS link ready to download."
 
 
@@ -3907,8 +3909,8 @@ def prompt_add_url_to_download_list(initial_url=None, auto_triggered=False):
         try:
             _add_direct_dialog._entry.focus_set()
             _add_direct_dialog._entry.selection_range(0, tk.END)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.prompt_add_url_to_download_list", _exc)
         return _add_direct_dialog
 
     dlg = tk.Toplevel(root)
@@ -3923,8 +3925,8 @@ def prompt_add_url_to_download_list(initial_url=None, auto_triggered=False):
         global _add_direct_dialog
         try:
             dlg.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.prompt_add_url_to_download_list._close", _exc)
         if _add_direct_dialog is dlg:
             _add_direct_dialog = None
 
@@ -4008,8 +4010,8 @@ def prompt_add_url_to_download_list(initial_url=None, auto_triggered=False):
             if clip:
                 url_var.set(clip)
                 _update_meta()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.prompt_add_url_to_download_list._paste_from_clip", _exc)
 
     tk.Button(
         url_row,
@@ -4229,8 +4231,8 @@ def open_download_manager_settings_window(parent=None):
         global _dm_settings_window
         try:
             win.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.open_download_manager_settings_window._close", _exc)
         if _dm_settings_window is win:
             _dm_settings_window = None
 
@@ -4373,8 +4375,8 @@ def close_download_list_window():
     if _dm_settings_window is not None and _dm_settings_window.winfo_exists():
         try:
             _dm_settings_window.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.close_download_list_window", _exc)
     _dm_settings_window = None
     if download_list_window is not None and download_list_window.winfo_exists():
         download_list_window.destroy()
@@ -5116,8 +5118,8 @@ def fetch_latest_release_info():
             fallback = _fetch_latest_release_via_redirect(result)
             if fallback is not None:
                 return fallback
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.fetch_latest_release_info", _exc)
         result["error"] = f"Network error: {exc}"
         return result
     except Exception as exc:
@@ -5505,8 +5507,8 @@ def download_and_install_update(release, user_initiated=False):
                 part_path = locals().get("part_path")
                 if part_path and Path(part_path).exists():
                     Path(part_path).unlink()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("media_download.download_and_install_update", _exc)
 
 def start_app_update_check(user_initiated=False):
     """Run the app update check in a single background worker."""
@@ -5776,8 +5778,8 @@ def open_ffmpeg_settings(parent=None):
     if _ffmpeg_settings_window is not None and _ffmpeg_settings_window.winfo_exists():
         try:
             _ffmpeg_settings_window.transient(owner)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.open_ffmpeg_settings", _exc)
         _ffmpeg_settings_window.lift()
         _ffmpeg_settings_window.focus_force()
         return _ffmpeg_settings_window
@@ -5795,8 +5797,8 @@ def open_ffmpeg_settings(parent=None):
         _ffmpeg_settings_progress = None
         try:
             win.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.open_ffmpeg_settings.close_window", _exc)
         if _ffmpeg_settings_window is win:
             _ffmpeg_settings_window = None
 
@@ -6098,8 +6100,8 @@ def open_settings_window(parent=None):
     if _settings_window is not None and _settings_window.winfo_exists():
         try:
             _settings_window.transient(owner)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.open_settings_window", _exc)
         _settings_window.deiconify()
         center_window(_settings_window, owner)
         _settings_window.lift()
@@ -6118,8 +6120,8 @@ def open_settings_window(parent=None):
         global _settings_window
         try:
             win.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.open_settings_window.close_window", _exc)
         if _settings_window is win:
             _settings_window = None
 
@@ -6443,8 +6445,8 @@ def _refresh_tools_menu_accelerators():
         try:
             idx = tools_menu.index(menu_label)
             tools_menu.entryconfigure(idx, accelerator=shortcuts.get(_key, ""))
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download._refresh_tools_menu_accelerators", _exc)
 
 
 def _restart_global_hotkey_listener():
@@ -6488,8 +6490,8 @@ def open_tool_shortcuts_window(parent=None):
         global _tool_shortcuts_window
         try:
             win.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.open_tool_shortcuts_window.close_window", _exc)
         if _tool_shortcuts_window is win:
             _tool_shortcuts_window = None
 
@@ -6534,8 +6536,8 @@ def open_tool_shortcuts_window(parent=None):
         if prev_key and prev_key in record_buttons:
             try:
                 record_buttons[prev_key].configure(text="Record", bg="#ffffff", fg=THEME["fg"])
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("media_download.open_tool_shortcuts_window._stop_recording", _exc)
         recording_state["key"] = None
         recording_state["button"] = None
 
@@ -6812,8 +6814,8 @@ class ModernEntry(tk.Entry):
         self.focus_set()
         try:
             self.icursor(f"@{event.x}")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.ModernEntry.show_context_menu", _exc)
         self.context_menu.tk_popup(event.x_root, event.y_root)
         self.context_menu.grab_release()
         return 'break'
@@ -7000,8 +7002,8 @@ def _schedule_next_internet_check():
     if _internet_check_job is not None:
         try:
             root.after_cancel(_internet_check_job)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download._schedule_next_internet_check", _exc)
         _internet_check_job = None
     delay_ms = _internet_backoff_steps_ms[_internet_backoff_index]
     _internet_check_job = root.after(delay_ms, schedule_internet_status_check)
@@ -7200,14 +7202,14 @@ def _stop_url_preview_spinner():
     if url_preview_spinner_job is not None:
         try:
             root.after_cancel(url_preview_spinner_job)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download._stop_url_preview_spinner", _exc)
         url_preview_spinner_job = None
     try:
         if url_preview_text_var.get().startswith("Loading preview..."):
             url_preview_text_var.set("Loading preview...")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download._stop_url_preview_spinner", _exc)
 
 def _start_url_preview_spinner():
     global url_preview_spinner_index
@@ -7309,8 +7311,8 @@ def _fetch_url_preview_worker(url, request_id, cancel_event=None):
     except URLBlockedError:
         ui_queue.put(lambda rid=request_id: _apply_url_preview_blocked(rid))
         return
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download._fetch_url_preview_worker", _exc)
 
     if cancel_event is not None and cancel_event.is_set():
         return
@@ -7358,13 +7360,13 @@ def _fetch_url_preview_worker(url, request_id, cancel_event=None):
                 if head_response is not None:
                     try:
                         head_response.close()
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        log_swallowed("media_download._fetch_url_preview_worker", _exc)
                 if get_response is not None:
                     try:
                         get_response.close()
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        log_swallowed("media_download._fetch_url_preview_worker", _exc)
 
             content_type = (headers.get("Content-Type") or "").split(";")[0].strip()
             content_length_raw = headers.get("Content-Length") or ""
@@ -7412,8 +7414,8 @@ def _fetch_url_preview_worker(url, request_id, cancel_event=None):
                 playlist_entries = list(resolved.get('entries') or [])
                 first_entry = next((entry for entry in playlist_entries if isinstance(entry, dict)), None)
                 info = first_entry if first_entry else resolved
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download._fetch_url_preview_worker", _exc)
 
     def _pick_thumbnail(data):
         if not isinstance(data, dict):
@@ -7454,14 +7456,34 @@ def _fetch_url_preview_worker(url, request_id, cancel_event=None):
 
     thumb_pil_image = None
     if thumbnail_url:
+        thumb_response = None
         try:
-            response = requests.get(thumbnail_url, timeout=8)
-            response.raise_for_status()
-            image = Image.open(io.BytesIO(response.content)).convert("RGB")
-            image.thumbnail(URL_PREVIEW_THUMB_SIZE, Image.Resampling.LANCZOS)
-            thumb_pil_image = image
-        except Exception:
+            thumb_response = open_validated_stream(thumbnail_url, method="GET", timeout=8)
+            if thumb_response is not None:
+                thumb_response.raise_for_status()
+                max_thumb_bytes = 5 * 1024 * 1024
+                chunks = bytearray()
+                for chunk in thumb_response.iter_content(65536):
+                    if not chunk:
+                        continue
+                    chunks.extend(chunk)
+                    if len(chunks) > max_thumb_bytes:
+                        raise ValueError("Thumbnail exceeds 5 MB preview limit.")
+                image = Image.open(io.BytesIO(bytes(chunks))).convert("RGB")
+                image.thumbnail(URL_PREVIEW_THUMB_SIZE, Image.Resampling.LANCZOS)
+                thumb_pil_image = image
+        except URLBlockedError as _exc:
+            log_swallowed("url_preview.thumbnail_blocked", _exc)
             thumb_pil_image = None
+        except Exception as _exc:
+            log_swallowed("url_preview.thumbnail", _exc)
+            thumb_pil_image = None
+        finally:
+            if thumb_response is not None:
+                try:
+                    thumb_response.close()
+                except Exception as _exc:
+                    log_swallowed("url_preview.thumbnail_close", _exc)
 
     ui_queue.put(
         lambda rid=request_id, preview_url=url, t=title, u=uploader, d=duration_text, s=source_label, img=thumb_pil_image:
@@ -7517,8 +7539,8 @@ def schedule_url_preview_refresh():
     if url_preview_job is not None:
         try:
             root.after_cancel(url_preview_job)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.schedule_url_preview_refresh", _exc)
         url_preview_job = None
 
     def _run_preview():
@@ -7842,8 +7864,8 @@ def _run_screenshot_hotkey_listener():
         for hotkey_id in registered_ids:
             try:
                 user32.UnregisterHotKey(None, hotkey_id)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("media_download._run_screenshot_hotkey_listener", _exc)
         converter_hotkey_registered = False
         screenshot_hotkey_registered = False
         screenrecorder_hotkey_registered = False
@@ -7874,8 +7896,8 @@ def stop_screenshot_hotkey_listener():
 
     try:
         ctypes.windll.user32.PostThreadMessageW(screenshot_hotkey_thread_id, WM_QUIT, 0, 0)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.stop_screenshot_hotkey_listener", _exc)
 
 # Options Frame
 options_frame = tk.Frame(main_frame, bg=THEME['bg'])
@@ -8197,8 +8219,8 @@ def tray_run_ui_action(callback, *args, refresh_menu=False):
             if refresh_menu and tray_icon is not None:
                 try:
                     tray_icon.update_menu()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    log_swallowed("media_download.tray_run_ui_action._run", _exc)
 
     ui_queue.put(_run)
 
@@ -8313,18 +8335,18 @@ def close_hub_owned_windows():
     try:
         from desktop_tools.app.ui.lingolearn_app import shutdown_lingolearn
         shutdown_lingolearn()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.close_hub_owned_windows", _exc)
     try:
         if debug_update_window is not None and debug_update_window.winfo_exists():
             close_debug_update_window()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.close_hub_owned_windows", _exc)
     try:
         if error_dialog_window is not None and error_dialog_window.winfo_exists():
             close_error_dialog()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.close_hub_owned_windows", _exc)
 
 
 def shutdown_hub_tools():
@@ -8358,8 +8380,8 @@ def _force_root_repaint(_event=None):
     except Exception:
         try:
             root.update_idletasks()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download._force_root_repaint", _exc)
 
 
 def show_window():
@@ -8373,8 +8395,8 @@ def show_window():
         root.focus_force()
         root.update_idletasks()
         root.after_idle(_force_root_repaint)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("media_download.show_window", _exc)
 
 def hide_window():
     """Hide the window to system tray and close child tools."""
@@ -8390,8 +8412,8 @@ def on_minimize(event):
             try:
                 if root.winfo_exists() and root.state() == 'iconic':
                     hide_window()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("media_download.on_minimize._finish_minimize", _exc)
         root.after(20, _finish_minimize)
 
 def on_map(event):
@@ -8461,8 +8483,8 @@ def process_queue():
         try:
             if root.winfo_exists():
                 root.after(min(UI_QUEUE_POLL_MS, 60), process_queue)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.process_queue", _exc)
 
 def create_loading_icon():
     """Create a loading GIF animation."""
@@ -9086,8 +9108,8 @@ def check_clipboard():
                     clipboard_changed = False
                 else:
                     _last_clipboard_seq_num = seq
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("media_download.check_clipboard", _exc)
 
         clipboard_content = ""
         if clipboard_changed:
@@ -9196,11 +9218,11 @@ if __name__ == "__main__":
         if tray_icon is not None:
             try:
                 tray_icon.stop()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("media_download.module", _exc)
         _release_single_instance_handles()
         try:
             if root.winfo_exists():
                 root.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("media_download.module", _exc)

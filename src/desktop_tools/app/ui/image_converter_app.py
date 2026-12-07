@@ -1,3 +1,4 @@
+from desktop_tools.shared.crash_report import log_swallowed
 import os
 import subprocess
 import threading
@@ -250,8 +251,8 @@ def convert_image_with_pil(input_path, output_path, quality):
         if not animated:
             try:
                 image = ImageOps.exif_transpose(image)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("image_converter_app.convert_image_with_pil", _exc)
         params = resolve_image_params(quality, Path(input_path).suffix.lower(), ext)
 
         if animated and ext in {".gif", ".webp", ".png", ".tiff"}:
@@ -880,14 +881,14 @@ def force_close_image_converter_if_open() -> None:
         if getattr(window, "is_converting", False):
             try:
                 window.stop_queue()
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("image_converter_app.force_close_image_converter_if_open", _exc)
         standalone = getattr(window, "_standalone_root", None)
         window.destroy()
         if standalone is not None:
             cleanup_hidden_root(standalone)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("image_converter_app.force_close_image_converter_if_open", _exc)
     image_converter_window = None
 
 

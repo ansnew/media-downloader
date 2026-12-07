@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import tempfile
 import threading
+from urllib.parse import urlparse
 
 from desktop_tools.shared.direct_download import DirectDownloadError, probe_direct_download
+from desktop_tools.shared import ffmpeg
 from desktop_tools.shared import pip_updater
 from desktop_tools.shared.url_guard import RELEASE_HOSTS, URLBlockedError, validate_http_url
 
@@ -98,10 +102,110 @@ def check_wheel_updater_fail_closed_sha256() -> None:
     print("OK url_guard: pip wheel updater fails closed on empty SHA-256")
 
 
+def check_ffmpeg_mirrors_and_checksum_parsers() -> None:
+    if len(ffmpeg.FFMPEG_DOWNLOAD_URLS) < 2:
+        raise SystemExit(f"Expected >=2 FFmpeg mirrors, got {ffmpeg.FFMPEG_DOWNLOAD_URLS!r}")
+    for mirror in ffmpeg.FFMPEG_DOWNLOAD_URLS:
+        if "GyanD/codexffmpeg" in mirror:
+            raise SystemExit(f"Dead 404 mirror still present: {mirror}")
+        host = (urlparse(mirror).hostname or "").lower()
+        if host not in RELEASE_HOSTS:
+            raise SystemExit(f"FFmpeg mirror host not in RELEASE_HOSTS: {mirror}")
+
+    btbn_manifest = (
+        "87061489faf000443dd6d4e61132a14f5d79ddd1e8ee6c64f8d59b51ca358c16  ffmpeg-master-latest-win64-gpl-shared.zip\n"
+        "9690838eea9d79510e7d58ab75f3154ffd1f1ba3bff69a2120fd112233445566  *ffmpeg-master-latest-win64-gpl.zip\n"
+        "not-a-valid-hex  ffmpeg-bad.zip\n"
+    )
+    parsed_btbn = ffmpeg._parse_btbn_checksums(btbn_manifest, "ffmpeg-master-latest-win64-gpl.zip")
+    if parsed_btbn != "9690838eea9d79510e7d58ab75f3154ffd1f1ba3bff69a2120fd112233445566":
+        raise SystemExit(f"Unexpected BtbN parsed digest: {parsed_btbn!r}")
+    if ffmpeg._parse_btbn_checksums(btbn_manifest, "ffmpeg-bad.zip") != "":
+        raise SystemExit("BtbN parser accepted invalid non-hex digest")
+
+    gyan_digest = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+    if ffmpeg._parse_single_sha256(f"  {gyan_digest}  ffmpeg-release-essentials.zip\n") != gyan_digest:
+        raise SystemExit("gyan.dev single SHA-256 parser failed")
+    if ffmpeg._parse_single_sha256("<html>404 Not Found</html>") != "":
+        raise SystemExit("gyan.dev parser accepted invalid non-hex input")
+    print("OK url_guard: FFmpeg mirrors and checksum parsers verified")
+
+
+def check_ffmpeg_download_fail_closed_and_corrupt_rejected() -> None:
+    orig_is_win = ffmpeg.IS_WINDOWS
+    orig_get_dir = ffmpeg.get_managed_ffmpeg_dir
+    orig_fetch_sha = ffmpeg._fetch_expected_ffmpeg_sha256
+    orig_open_stream = ffmpeg.open_validated_stream
+
+    with tempfile.TemporaryDirectory() as tmp_str:
+        tmp = Path(tmp_str)
+
+        # Case A: Missing checksum must fail closed BEFORE opening download stream
+        stream_called = False
+        logs_a: list[str] = []
+
+        def _fake_stream(*_args, **_kwargs):
+            nonlocal stream_called
+            stream_called = True
+            raise AssertionError("open_validated_stream should not be called when checksum is missing")
+
+        try:
+            ffmpeg.IS_WINDOWS = True
+            ffmpeg.get_managed_ffmpeg_dir = lambda: tmp
+            ffmpeg._fetch_expected_ffmpeg_sha256 = lambda _u: ""
+            ffmpeg.open_validated_stream = _fake_stream
+            res_a = ffmpeg.download_managed_ffmpeg(logger=logs_a.append)
+        finally:
+            ffmpeg.IS_WINDOWS = orig_is_win
+            ffmpeg.get_managed_ffmpeg_dir = orig_get_dir
+            ffmpeg._fetch_expected_ffmpeg_sha256 = orig_fetch_sha
+            ffmpeg.open_validated_stream = orig_open_stream
+
+        if res_a != (None, None) or stream_called or not any("refusing unverified FFmpeg download" in m for m in logs_a):
+            raise SystemExit(f"FFmpeg downloader did not fail closed on missing checksum: res={res_a!r} logs={logs_a!r}")
+
+        # Case B: Corrupted archive must be rejected and unlinked before extraction
+        class _CorruptResp:
+            headers = {"content-length": "11"}
+
+            def raise_for_status(self):
+                return None
+
+            def iter_content(self, _chunk_size):
+                yield b"corrupt-zip"
+
+            def close(self):
+                return None
+
+        logs_b: list[str] = []
+        try:
+            ffmpeg.IS_WINDOWS = True
+            ffmpeg.get_managed_ffmpeg_dir = lambda: tmp
+            ffmpeg._fetch_expected_ffmpeg_sha256 = lambda _u: "0" * 64
+            ffmpeg.open_validated_stream = lambda *_args, **_kwargs: _CorruptResp()
+            res_b = ffmpeg.download_managed_ffmpeg(logger=logs_b.append)
+        finally:
+            ffmpeg.IS_WINDOWS = orig_is_win
+            ffmpeg.get_managed_ffmpeg_dir = orig_get_dir
+            ffmpeg._fetch_expected_ffmpeg_sha256 = orig_fetch_sha
+            ffmpeg.open_validated_stream = orig_open_stream
+
+        if (
+            res_b != (None, None)
+            or (tmp / "ffmpeg.zip").exists()
+            or not any("SHA-256 checksum mismatch" in m for m in logs_b)
+        ):
+            raise SystemExit(f"Corrupt FFmpeg archive was not rejected/unlinked: res={res_b!r} logs={logs_b!r}")
+
+    print("OK url_guard: FFmpeg downloader fails closed and rejects corrupt zip")
+
+
 def main() -> None:
     check_loopback_probe_blocked()
     check_blocked_schemes_and_ips()
     check_wheel_updater_fail_closed_sha256()
+    check_ffmpeg_mirrors_and_checksum_parsers()
+    check_ffmpeg_download_fail_closed_and_corrupt_rejected()
     print("URL guard checks passed.")
 
 

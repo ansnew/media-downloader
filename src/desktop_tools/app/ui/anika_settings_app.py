@@ -1,6 +1,7 @@
 """Anika break-reminder settings (Tools menu) — Media Downloader hub styling."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -67,8 +68,8 @@ def _configure_ttk_styles(root: tk.Misc) -> None:
     style = ttk.Style(root)
     try:
         style.theme_use("clam")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("anika_settings_app._configure_ttk_styles", _exc)
     style.configure(
         "Hub.Horizontal.TScale",
         background=THEME["CARD_BG"],
@@ -289,8 +290,8 @@ class AnikaBreakSettingsWindow(tk.Toplevel):
         global _settings_window
         try:
             self.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("anika_settings_app.AnikaBreakSettingsWindow._close", _exc)
         if _settings_window is self:
             _settings_window = None
 
@@ -304,8 +305,8 @@ def force_close_anika_settings_if_open() -> None:
     try:
         if window.winfo_exists():
             window.destroy()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("anika_settings_app.force_close_anika_settings_if_open", _exc)
     _settings_window = None
 
 

@@ -11,11 +11,14 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
 import traceback
 
 _LOG_LOCK = threading.Lock()
 _MAX_DEBUG_LOG_BYTES = 2 * 1024 * 1024  # 2 MB rolling cap
 _HOOKS_INSTALLED = False
+_LAST_LOGGED: dict[tuple[str, str], float] = {}
+_LOG_COOLDOWN_SECONDS = 5.0
 
 
 def get_log_dir() -> Path:
@@ -46,14 +49,20 @@ def _rotate_if_oversized(log_path: Path) -> None:
 def log_swallowed(context: str, exc: BaseException) -> None:
     """Record a non-fatal swallowed exception to the rolling `debug.log`."""
     try:
-        log_path = get_log_dir() / "debug.log"
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        thread_name = threading.current_thread().name
-        entry = (
-            f"[{stamp}] [{thread_name}] {context}: "
-            f"{type(exc).__name__}: {exc}\n"
-        )
+        key = (context, type(exc).__name__)
+        now = time.monotonic()
         with _LOG_LOCK:
+            last = _LAST_LOGGED.get(key)
+            if last is not None and (now - last) < _LOG_COOLDOWN_SECONDS:
+                return
+            _LAST_LOGGED[key] = now
+            log_path = get_log_dir() / "debug.log"
+            stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            thread_name = threading.current_thread().name
+            entry = (
+                f"[{stamp}] [{thread_name}] {context}: "
+                f"{type(exc).__name__}: {exc}\n"
+            )
             _rotate_if_oversized(log_path)
             with open(log_path, "a", encoding="utf-8", errors="replace") as handle:
                 handle.write(entry)

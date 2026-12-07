@@ -1,6 +1,7 @@
 """Migrate PDF — combine images and PDFs with auto-numbering and drag-to-reorder into a single PDF."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import io
 import os
@@ -145,8 +146,8 @@ def build_source_thumbnail(path: Path, kind: str, page_count: int = 1, box_size:
         try:
             with Image.open(path) as img:
                 return _frame_thumbnail(img, box_size=box_size)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pdf_migrator_app.build_source_thumbnail", _exc)
 
     if kind == "PDF" and PYPDF_AVAILABLE and PdfReader is not None:
         try:
@@ -166,8 +167,8 @@ def build_source_thumbnail(path: Path, kind: str, page_count: int = 1, box_size:
                         d.rectangle((1, 1, 20, 11), fill=(229, 57, 53, 235))
                         d.text((10, 6), "PDF", fill=(255, 255, 255, 255), font=_load_badge_font(7), anchor="mm")
                         return thumb
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pdf_migrator_app.build_source_thumbnail", _exc)
     return _make_pdf_placeholder_thumb(page_count, box_size=box_size)
 
 
@@ -218,8 +219,8 @@ def inspect_source_file(file_path: Path, item_id: str) -> PdfSourceItem | None:
         with Image.open(path) as img:
             w, h = img.size
             details = f"{w} × {h}"
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("pdf_migrator_app.inspect_source_file", _exc)
     thumb = build_source_thumbnail(path, "Image", page_count=1)
     return PdfSourceItem(
         item_id=item_id,
@@ -345,8 +346,8 @@ class PdfMigratorWindow:
         style = ttk.Style(self.master)
         try:
             style.theme_use("clam")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pdf_migrator_app.PdfMigratorWindow._configure_styles", _exc)
         style.configure(
             "PDF.Treeview",
             background=BG_MAIN,
@@ -809,8 +810,8 @@ class PdfMigratorWindow:
                                     os.startfile(saved_str)
                                 else:
                                     subprocess.Popen(["xdg-open", saved_str])
-                            except Exception:
-                                pass
+                            except Exception as _exc:
+                                log_swallowed("pdf_migrator_app.PdfMigratorWindow._poll_queue", _exc)
         except queue.Empty:
             pass
         if self.master.winfo_exists():
@@ -821,13 +822,13 @@ class PdfMigratorWindow:
         if self._poll_job is not None:
             try:
                 self.master.after_cancel(self._poll_job)
-            except Exception:
-                pass
+            except Exception as _exc:
+                log_swallowed("pdf_migrator_app.PdfMigratorWindow.close", _exc)
             self._poll_job = None
         try:
             self.master.destroy()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("pdf_migrator_app.PdfMigratorWindow.close", _exc)
         if pdf_migrator_window is self.master:
             pdf_migrator_window = None
 
@@ -865,8 +866,8 @@ def force_close_pdf_migrator_if_open() -> None:
     try:
         if win.winfo_exists():
             win.destroy()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("pdf_migrator_app.force_close_pdf_migrator_if_open", _exc)
     pdf_migrator_window = None
 
 

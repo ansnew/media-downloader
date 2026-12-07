@@ -1,6 +1,7 @@
 """Shared runtime/window helpers for desktop tool apps."""
 
 from __future__ import annotations
+from desktop_tools.shared.crash_report import log_swallowed
 
 import sys
 import tkinter as tk
@@ -27,8 +28,8 @@ def create_hidden_root(parent: tk.Tk | tk.Toplevel | None) -> tuple[tk.Tk | tk.T
         from desktop_tools.shared.resources import apply_window_icon
 
         apply_window_icon(standalone_root)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("app_windowing.create_hidden_root", _exc)
     return standalone_root, standalone_root
 
 
@@ -38,5 +39,5 @@ def cleanup_hidden_root(root: tk.Tk | None) -> None:
         return
     try:
         root.destroy()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_swallowed("app_windowing.cleanup_hidden_root", _exc)

@@ -7,6 +7,7 @@ from tkinter import messagebox
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from app.config import RESOURCES_DIR
+from app.config import log_swallowed
 from app.pet import DesktopPet
 
 def verify_assets():
@@ -44,8 +45,8 @@ def main():
     except KeyboardInterrupt:
         try:
             app.quit_app()
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_swallowed("main.main", _exc)
 
 
 if __name__ == "__main__":
