@@ -14,8 +14,10 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from desktop_tools.shared.crash_report import install_crash_hooks
+from desktop_tools.shared.resources import set_windows_app_user_model_id
 
 install_crash_hooks()
+set_windows_app_user_model_id("needyamin.media_downloader")
 
 
 def cleanup_legacy_app_build_dir() -> None:

@@ -74,7 +74,15 @@ if __name__ == "__main__" and "--tool=data-recovery" in sys.argv:
 IS_WINDOWS = sys.platform.startswith("win")
 
 try:
-    from desktop_tools.shared.resources import apply_window_icon, center_window, get_asset_path, get_project_root, get_user_data_dir, present_tool_window
+    from desktop_tools.shared.resources import (
+        apply_window_icon,
+        center_window,
+        get_asset_path,
+        get_project_root,
+        get_user_data_dir,
+        present_tool_window,
+        set_windows_app_user_model_id,
+    )
     from desktop_tools.app.hub import tool_actions as hub_tool_actions
     from desktop_tools.app.platform.hotkeys import (
         AUDIO_CONVERTER_HOTKEY_ID,
@@ -306,7 +314,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "4.2.4"
+    APP_VERSION_MAIN = "4.2.5"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150
@@ -1105,44 +1113,125 @@ def runtime_kind() -> str:
 
 
 _SINGLE_INSTANCE_MUTEX = None
+_SHOW_REQUEST_EVENT = None
+
+_SHOW_REQUEST_EVENT_NAME = "Local\\AnsNewTech.MediaDownloader.ShowRequest"
+_WAIT_OBJECT_0 = 0
+_EVENT_MODIFY_STATE = 0x0002
+
+
+def _setup_single_instance_win32_prototypes() -> None:
+    """Declare the Win32 prototypes used by the single-instance handshake."""
+    from ctypes import wintypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.GetLastError.argtypes = []
+    kernel32.GetLastError.restype = wintypes.DWORD
+    kernel32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateEventW.restype = wintypes.HANDLE
+    kernel32.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.OpenEventW.restype = wintypes.HANDLE
+    kernel32.SetEvent.argtypes = [wintypes.HANDLE]
+    kernel32.SetEvent.restype = wintypes.BOOL
+    kernel32.ResetEvent.argtypes = [wintypes.HANDLE]
+    kernel32.ResetEvent.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
 
 
 def _acquire_single_instance_or_focus() -> bool:
-    """Ensure only one Media Downloader instance runs; focus existing window if already running."""
-    global _SINGLE_INSTANCE_MUTEX
+    """Ensure only one Media Downloader instance runs.
+
+    Returns True when this process is the primary instance. A second launch
+    signals the primary through a named Win32 event and returns False; the
+    primary then reveals its window through the normal Tk path (show_window()),
+    which lets Tk/DWM map and composite the surface correctly.
+
+    Never use raw ShowWindow/SetForegroundWindow to reveal a withdrawn Tk
+    window: it bypasses Tk's window-manager machinery, so the window maps
+    internally but DWM never composites it — leaving a blank white client
+    area with dead clicks (the "blank window on launch" bug).
+    """
+    global _SINGLE_INSTANCE_MUTEX, _SHOW_REQUEST_EVENT
     if not IS_WINDOWS:
         return True
     try:
-        from ctypes import wintypes
-
+        _setup_single_instance_win32_prototypes()
         kernel32 = ctypes.windll.kernel32
-        user32 = ctypes.windll.user32
-        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
-        kernel32.CreateMutexW.restype = wintypes.HANDLE
-        kernel32.GetLastError.argtypes = []
-        kernel32.GetLastError.restype = wintypes.DWORD
 
         mutex = kernel32.CreateMutexW(None, False, "Local\\AnsNewTech.MediaDownloader.SingleInstance")
         if mutex:
             _SINGLE_INSTANCE_MUTEX = mutex
             if int(kernel32.GetLastError()) == 183:  # ERROR_ALREADY_EXISTS
+                # Another instance owns the mutex: grant foreground rights and
+                # signal it to show its window via the show-request event, then exit.
                 try:
-                    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
-                    user32.FindWindowW.restype = wintypes.HWND
-                    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-                    user32.ShowWindow.restype = wintypes.BOOL
-                    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-                    user32.SetForegroundWindow.restype = wintypes.BOOL
-                    hwnd = user32.FindWindowW(None, "Media Downloader")
-                    if hwnd:
-                        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                        user32.SetForegroundWindow(hwnd)
+                    user32 = ctypes.windll.user32
+                    user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+                    user32.AllowSetForegroundWindow.restype = wintypes.BOOL
+                    user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
+                except Exception:
+                    pass
+                try:
+                    event = kernel32.OpenEventW(_EVENT_MODIFY_STATE, False, _SHOW_REQUEST_EVENT_NAME)
+                    if event:
+                        kernel32.SetEvent(event)
+                        kernel32.CloseHandle(event)
                 except Exception:
                     pass
                 return False
+
+            # Primary instance: create the show-request event later launches
+            # will signal.
+            try:
+                event = kernel32.CreateEventW(None, True, False, _SHOW_REQUEST_EVENT_NAME)
+                if event:
+                    _SHOW_REQUEST_EVENT = event
+            except Exception:
+                pass
     except Exception:
         pass
     return True
+
+
+def _release_single_instance_handles() -> None:
+    """Release the Win32 single-instance mutex and show-request event on exit."""
+    global _SINGLE_INSTANCE_MUTEX, _SHOW_REQUEST_EVENT
+    if not IS_WINDOWS:
+        return
+    try:
+        kernel32 = ctypes.windll.kernel32
+        for handle in (_SHOW_REQUEST_EVENT, _SINGLE_INSTANCE_MUTEX):
+            if handle:
+                try:
+                    kernel32.CloseHandle(handle)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    _SHOW_REQUEST_EVENT = None
+    _SINGLE_INSTANCE_MUTEX = None
+
+
+def _poll_show_request():
+    """Show the main window when a second launch signals the show-request event."""
+    if _SHOW_REQUEST_EVENT:
+        try:
+            kernel32 = ctypes.windll.kernel32
+            if int(kernel32.WaitForSingleObject(_SHOW_REQUEST_EVENT, 0)) == _WAIT_OBJECT_0:
+                kernel32.ResetEvent(_SHOW_REQUEST_EVENT)
+                show_window()
+        except Exception:
+            pass
+    try:
+        if root.winfo_exists():
+            root.after(150, _poll_show_request)
+    except Exception:
+        pass
 
 def get_update_headers():
     """Common headers for GitHub release requests."""
@@ -1811,12 +1900,36 @@ def debug_update_check():
 
 # Create main window (stay withdrawn until all widgets, menus & icons are fully built
 # so Windows DWM never flashes a blank white surface during startup)
+
+# Acquire the single-instance mutex BEFORE creating any Tk window (only when
+# launched as __main__, never when imported by tests/tools): a losing second
+# instance must exit without ever creating a same-titled "Media Downloader"
+# window that could confuse cross-process window lookups.
+if __name__ == "__main__" and not _acquire_single_instance_or_focus():
+    sys.exit(0)
+
+# Set Windows taskbar AppUserModelID BEFORE creating tk.Tk() so Windows never
+# binds the taskbar icon to python.exe.
+try:
+    set_windows_app_user_model_id("needyamin.media_downloader")
+except Exception:
+    pass
+
 root = tk.Tk()
 root.withdraw()
 root.title("Media Downloader")
 root.geometry("880x840")
 root.minsize(760, 740)
 root.configure(bg=THEME['bg'])
+try:
+    ICON_PATH = apply_window_icon(root, app_id="needyamin.media_downloader")
+except Exception:
+    pass
+
+# Watch for show requests from later launches and reveal the window through
+# the clean Tk path (deiconify/lift/focus/repaint) instead of raw Win32 calls.
+if _SHOW_REQUEST_EVENT:
+    root.after(150, _poll_show_request)
 
 # Quality settings variables
 video_quality_var = tk.StringVar(value=quality_settings['video_quality'])
@@ -8163,12 +8276,14 @@ def build_tray_menu():
 
 def create_tray_icon():
     global tray_icon, tray_thread
+    if tray_icon is not None and tray_thread is not None and tray_thread.is_alive():
+        return
     try:
-        if ICON_PATH.exists():
-            icon_image = Image.open(ICON_PATH)
+        if ICON_PATH is not None and Path(ICON_PATH).exists():
+            icon_image = Image.open(ICON_PATH).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
         else:
             # Create a simple icon if the file doesn't exist
-            icon_image = Image.new('RGB', (64, 64), THEME['primary'])
+            icon_image = Image.new('RGBA', (64, 64), THEME['primary'])
 
         tray_icon = pystray.Icon(
             "media_downloader",
@@ -8176,11 +8291,18 @@ def create_tray_icon():
             "Media Downloader",
             build_tray_menu()
         )
-        
+
+        def _run_tray():
+            try:
+                tray_icon.run(setup=lambda icon: setattr(icon, "visible", True))
+            except Exception as exc:
+                log_swallowed("tray.run", exc)
+
         # Run the tray icon in a separate thread
-        tray_thread = threading.Thread(target=tray_icon.run, daemon=True)
+        tray_thread = threading.Thread(target=_run_tray, name="tray-icon", daemon=True)
         tray_thread.start()
     except Exception as e:
+        log_swallowed("tray.create", e)
         log(f"Error creating tray icon: {e}")
 
 def close_hub_owned_windows():
@@ -8246,6 +8368,7 @@ def show_window():
         root.deiconify()
         if root.state() == "iconic":
             root.state("normal")
+        apply_window_icon(root, app_id="needyamin.media_downloader")
         root.lift()
         root.focus_force()
         root.update_idletasks()
@@ -8257,7 +8380,7 @@ def hide_window():
     """Hide the window to system tray and close child tools."""
     shutdown_hub_tools()
     root.withdraw()
-    if tray_icon is None:
+    if tray_icon is None or tray_thread is None or not tray_thread.is_alive():
         create_tray_icon()
 
 def on_minimize(event):
@@ -9026,12 +9149,8 @@ root.after_idle(lambda: center_window(root))
 
 # Main loop
 if __name__ == "__main__":
-    if not _acquire_single_instance_or_focus():
-        try:
-            root.destroy()
-        except Exception:
-            pass
-        sys.exit(0)
+    # Single-instance ownership is decided before the Tk root is created
+    # (see _acquire_single_instance_or_focus above the root = tk.Tk() call).
     try:
         # Check for updates on startup in the background
         start_app_update_check(user_initiated=False)
@@ -9075,4 +9194,13 @@ if __name__ == "__main__":
         shutdown_hub_tools()
         stop_screenshot_hotkey_listener()
         if tray_icon is not None:
-            tray_icon.stop()
+            try:
+                tray_icon.stop()
+            except Exception:
+                pass
+        _release_single_instance_handles()
+        try:
+            if root.winfo_exists():
+                root.destroy()
+        except Exception:
+            pass

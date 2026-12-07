@@ -107,7 +107,101 @@ def get_user_data_dir(app_name: str = "Media Downloader") -> Path:
 
 _ICON_PHOTO = None
 _ICON_HOOK_INSTALLED = False
+_WIN32_APP_ID_SET = False
+_WIN32_HICON_CACHE: dict[str, tuple[int, int]] = {}
 DEFAULT_APP_ID = "needyamin.media_downloader"
+
+
+def set_windows_app_user_model_id(app_id: str = DEFAULT_APP_ID) -> None:
+    """Set the Windows taskbar AppUserModelID before any Tk/Win32 UI is created.
+
+    Must run BEFORE ``tk.Tk()`` so Windows does not group the process under
+    ``python.exe`` and display the generic Python icon on the taskbar.
+    """
+    global _WIN32_APP_ID_SET
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        shell32 = ctypes.windll.shell32
+        shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = [ctypes.c_wchar_p]
+        shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
+        shell32.SetCurrentProcessExplicitAppUserModelID(str(app_id or DEFAULT_APP_ID))
+        _WIN32_APP_ID_SET = True
+    except Exception:
+        pass
+
+
+def _load_win32_hicons(icon_path: Path) -> tuple[int, int]:
+    """Load and cache Win32 (big, small) HICON handles for WM_SETICON."""
+    key = str(icon_path.resolve())
+    cached = _WIN32_HICON_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        user32 = ctypes.windll.user32
+        user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+        user32.GetSystemMetrics.restype = ctypes.c_int
+        user32.LoadImageW.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_wchar_p,
+            ctypes.c_uint,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint,
+        ]
+        user32.LoadImageW.restype = ctypes.c_void_p
+
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        SM_CXICON = 11
+        SM_CYICON = 12
+        SM_CXSMICON = 49
+        SM_CYSMICON = 50
+
+        big_w = max(32, int(user32.GetSystemMetrics(SM_CXICON) or 32))
+        big_h = max(32, int(user32.GetSystemMetrics(SM_CYICON) or 32))
+        sm_w = max(16, int(user32.GetSystemMetrics(SM_CXSMICON) or 16))
+        sm_h = max(16, int(user32.GetSystemMetrics(SM_CYSMICON) or 16))
+
+        h_big = int(user32.LoadImageW(None, key, IMAGE_ICON, big_w, big_h, LR_LOADFROMFILE) or 0)
+        h_small = int(user32.LoadImageW(None, key, IMAGE_ICON, sm_w, sm_h, LR_LOADFROMFILE) or 0)
+        if h_big or h_small:
+            _WIN32_HICON_CACHE[key] = (h_big, h_small)
+        return h_big, h_small
+    except Exception:
+        return 0, 0
+
+
+def _apply_win32_hicons(window, icon_path: Path) -> None:
+    """Send WM_SETICON (ICON_BIG + ICON_SMALL) directly to the outer top-level HWND."""
+    if not sys.platform.startswith("win") or not _window_exists(window):
+        return
+    try:
+        h_big, h_small = _load_win32_hicons(icon_path)
+        if not h_big and not h_small:
+            return
+        user32 = ctypes.windll.user32
+        user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        user32.GetAncestor.restype = ctypes.c_void_p
+        user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
+        user32.SendMessageW.restype = ctypes.c_ssize_t
+
+        GA_ROOT = 2
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+
+        raw_hwnd = int(window.winfo_id())
+        root_hwnd = int(user32.GetAncestor(ctypes.c_void_p(raw_hwnd), GA_ROOT) or 0) or raw_hwnd
+        for target in {raw_hwnd, root_hwnd}:
+            if not target:
+                continue
+            if h_big:
+                user32.SendMessageW(ctypes.c_void_p(target), WM_SETICON, ICON_BIG, ctypes.c_void_p(h_big))
+            if h_small:
+                user32.SendMessageW(ctypes.c_void_p(target), WM_SETICON, ICON_SMALL, ctypes.c_void_p(h_small))
+    except Exception:
+        pass
 
 
 class _WinRECT(ctypes.Structure):
@@ -173,21 +267,28 @@ def _apply_icon_now(window, icon_path: Path) -> None:
                 window.iconbitmap(str(icon_path))
             except Exception:
                 pass
+        _apply_win32_hicons(window, icon_path)
 
 
 def apply_window_icon(window, app_id: str = DEFAULT_APP_ID) -> Path:
     """Apply the shared app icon to a Tk window and its Windows taskbar identity."""
     icon_path = get_asset_path("needyamin.ico")
-
-    try:
-        if sys.platform.startswith("win"):
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
-    except Exception:
-        pass
+    set_windows_app_user_model_id(app_id)
 
     if window is not None:
         _apply_icon_now(window, icon_path)
-        # CTk / Windows often reset the icon after the window is mapped.
+        # Re-apply once mapped/idle so Windows taskbar and titlebar never fall
+        # back to python.exe's embedded icon after deiconify().
+        if not getattr(window, "_win32_icon_map_bound", False):
+            try:
+                window._win32_icon_map_bound = True
+                window.bind(
+                    "<Map>",
+                    lambda _evt, w=window, path=icon_path: _apply_win32_hicons(w, path),
+                    add="+",
+                )
+            except Exception:
+                pass
         try:
             window.after_idle(lambda w=window, path=icon_path: _apply_icon_now(w, path))
             window.after(250, lambda w=window, path=icon_path: _apply_icon_now(w, path))

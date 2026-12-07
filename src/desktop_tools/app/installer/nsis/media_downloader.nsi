@@ -26,7 +26,7 @@ Unicode true
 !define INNO_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{EE7A0919-7BE4-4A6D-AB0A-DBD30A51C5B4}_is1"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "4.2.4"
+  !define APP_VERSION "4.2.5"
 !endif
 !ifndef APP_VERSION_WIN
   !define APP_VERSION_WIN "${APP_VERSION}.0"

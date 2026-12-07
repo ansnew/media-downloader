@@ -296,8 +296,11 @@ class SessionMemory:
                     data = json.load(f)
                     self.interaction_count = data.get("total_interactions", 0)
             except Exception as exc:
-                from desktop_tools.shared.crash_report import log_swallowed
-                log_swallowed("anika.session.load", exc)
+                try:
+                    from desktop_tools.shared.crash_report import log_swallowed
+                    log_swallowed("anika.session.load", exc)
+                except Exception:
+                    pass
 
     def save(self):
         try:
@@ -306,8 +309,11 @@ class SessionMemory:
                 raise ValueError("Session path contains traversal segments")
             session_path.write_text(json.dumps({"total_interactions": self.interaction_count}), encoding="utf-8")
         except Exception as exc:
-            from desktop_tools.shared.crash_report import log_swallowed
-            log_swallowed("anika.session.save", exc)
+            try:
+                from desktop_tools.shared.crash_report import log_swallowed
+                log_swallowed("anika.session.save", exc)
+            except Exception:
+                pass
 
     def record_interaction(self):
         import time

@@ -33,7 +33,7 @@ DEFAULT_APP_FLAGS = {
         "record_finish": "Ctrl+Shift+S",
     },
     "versions": {
-        "media_downloader": "4.2.4",
+        "media_downloader": "4.2.5",
     },
     "paths": {
         "download_root_dirname": "AnsNewTech Downloads",
@@ -210,7 +210,7 @@ HOTKEY_ANIKA = get_hotkey_combo(
 HOTKEY_LINGOLEARN = get_hotkey_combo(APP_FLAGS, "lingolearn", "Ctrl+Shift+L")
 HOTKEY_RECORD_PAUSE = get_hotkey_combo(APP_FLAGS, "record_pause", "Ctrl+Shift+P")
 HOTKEY_RECORD_FINISH = get_hotkey_combo(APP_FLAGS, "record_finish", "Ctrl+Shift+S")
-APP_VERSION_MAIN = get_version_setting("media_downloader", "4.2.4")
+APP_VERSION_MAIN = get_version_setting("media_downloader", "4.2.5")
 DOWNLOAD_ROOT_DIRNAME = get_path_setting("download_root_dirname", "AnsNewTech Downloads")
 SCREEN_RECORDER_OUTPUT_DIRNAME = get_path_setting("screen_recorder_output_dirname", "YScreenRecorder")
 SCREENSHOT_DIM_ALPHA = _as_float(get_ui_setting("screenshot_dim_alpha", 0.42), 0.42, 0.05, 0.9)
