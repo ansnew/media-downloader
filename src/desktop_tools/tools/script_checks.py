@@ -156,6 +156,18 @@ def check_capture_privacy() -> None:
     capture_privacy_main()
 
 
+def check_window_surface() -> None:
+    from desktop_tools.tools.window_surface_checks import main as window_surface_main
+
+    window_surface_main()
+
+
+def check_lingolearn() -> None:
+    from desktop_tools.tools.lingolearn_checks import main as lingolearn_main
+
+    lingolearn_main()
+
+
 def check_autostart() -> None:
     from desktop_tools.tools.autostart_checks import main as autostart_main
 
@@ -198,6 +210,8 @@ def main() -> None:
     check_audio_converter()
     check_image_converter()
     check_capture_privacy()
+    check_window_surface()
+    check_lingolearn()
     check_autostart()
     check_uninstall_cleanup()
     check_url_guard()

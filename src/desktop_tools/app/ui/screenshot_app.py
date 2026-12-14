@@ -2013,6 +2013,7 @@ class ScreenshotOverlay(tk.Toplevel):
                         except Exception as _exc:
                             log_swallowed("screenshot_app.ScreenshotOverlay._restore_capture_privacy", _exc)
                     force_window_repaint(win)
+                    win.after(80, lambda w=win: force_window_repaint(w))
             except Exception as _exc:
                 log_swallowed("screenshot_app.ScreenshotOverlay._restore_capture_privacy", _exc)
         self._hidden_app_windows = []

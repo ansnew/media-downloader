@@ -39,7 +39,7 @@ def read_package_version() -> str:
         parts = ["2", "0", "0"]
         try:
             flags = json.loads(APP_FLAGS_PATH.read_text(encoding="utf-8"))
-            raw = str(flags.get("versions", {}).get("media_downloader") or "4.2.6")
+            raw = str(flags.get("versions", {}).get("media_downloader") or "4.2.7")
             parts = raw.lstrip("v").split(".")
         except Exception as _exc:
             log_swallowed("msix_build.read_package_version", _exc)

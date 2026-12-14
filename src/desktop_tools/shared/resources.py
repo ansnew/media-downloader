@@ -107,20 +107,36 @@ def get_user_data_dir(app_name: str = "Media Downloader") -> Path:
 
 
 _ICON_PHOTO = None
+_ICON_PHOTO_INTERP = None
 _ICON_HOOK_INSTALLED = False
 _WIN32_APP_ID_SET = False
 _WIN32_HICON_CACHE: dict[str, tuple[int, int]] = {}
 DEFAULT_APP_ID = "needyamin.media_downloader"
 
 
-def set_windows_app_user_model_id(app_id: str = DEFAULT_APP_ID) -> None:
-    """Set the Windows taskbar AppUserModelID before any Tk/Win32 UI is created.
+def _is_msix_packaged_process() -> bool:
+    if not sys.platform.startswith("win"):
+        return False
+    try:
+        length = ctypes.c_uint32(0)
+        rc = ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(length), None)
+        return int(rc) == 122 and int(length.value) > 0
+    except Exception:
+        return False
 
-    Must run BEFORE ``tk.Tk()`` so Windows does not group the process under
-    ``python.exe`` and display the generic Python icon on the taskbar.
+
+def set_windows_app_user_model_id(app_id: str = DEFAULT_APP_ID) -> None:
+    """Set the Windows taskbar AppUserModelID once before any Tk/Win32 UI is created.
+
+    Must run BEFORE ``tk.Tk()`` so Windows does not group unpackaged runs under
+    ``python.exe``. Inside MSIX packages, Windows already assigns the package
+    AppUserModelID from AppxManifest.xml so overriding it is skipped.
     """
     global _WIN32_APP_ID_SET
-    if not sys.platform.startswith("win"):
+    if not sys.platform.startswith("win") or _WIN32_APP_ID_SET:
+        return
+    if _is_msix_packaged_process():
+        _WIN32_APP_ID_SET = True
         return
     try:
         shell32 = ctypes.windll.shell32
@@ -174,7 +190,7 @@ def _load_win32_hicons(icon_path: Path) -> tuple[int, int]:
 
 
 def _apply_win32_hicons(window, icon_path: Path) -> None:
-    """Send WM_SETICON (ICON_BIG + ICON_SMALL) directly to the outer top-level HWND."""
+    """Post WM_SETICON (ICON_BIG + ICON_SMALL) to the outer top-level HWND."""
     if not sys.platform.startswith("win") or not _window_exists(window):
         return
     try:
@@ -184,8 +200,8 @@ def _apply_win32_hicons(window, icon_path: Path) -> None:
         user32 = ctypes.windll.user32
         user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
         user32.GetAncestor.restype = ctypes.c_void_p
-        user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
-        user32.SendMessageW.restype = ctypes.c_ssize_t
+        user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
+        user32.PostMessageW.restype = ctypes.c_int
 
         GA_ROOT = 2
         WM_SETICON = 0x0080
@@ -194,15 +210,21 @@ def _apply_win32_hicons(window, icon_path: Path) -> None:
 
         raw_hwnd = int(window.winfo_id())
         root_hwnd = int(user32.GetAncestor(ctypes.c_void_p(raw_hwnd), GA_ROOT) or 0) or raw_hwnd
-        for target in {raw_hwnd, root_hwnd}:
-            if not target:
-                continue
-            if h_big:
-                user32.SendMessageW(ctypes.c_void_p(target), WM_SETICON, ICON_BIG, ctypes.c_void_p(h_big))
-            if h_small:
-                user32.SendMessageW(ctypes.c_void_p(target), WM_SETICON, ICON_SMALL, ctypes.c_void_p(h_small))
+        if not root_hwnd:
+            return
+        if h_big:
+            user32.PostMessageW(ctypes.c_void_p(root_hwnd), WM_SETICON, ICON_BIG, ctypes.c_void_p(h_big))
+        if h_small:
+            user32.PostMessageW(ctypes.c_void_p(root_hwnd), WM_SETICON, ICON_SMALL, ctypes.c_void_p(h_small))
     except Exception as _exc:
         log_swallowed("resources._apply_win32_hicons", _exc)
+
+
+def refresh_win32_window_icon(window, icon_path: Path | None = None) -> None:
+    """Lightweight post-map icon refresh without re-running iconphoto/iconbitmap timers."""
+    resolved = Path(icon_path) if icon_path is not None else get_asset_path("needyamin.ico")
+    if resolved.exists():
+        _apply_win32_hicons(window, resolved)
 
 
 class _WinRECT(ctypes.Structure):
@@ -227,15 +249,17 @@ class _WinMONITORINFO(ctypes.Structure):
     ]
 
 
-def _icon_photo(icon_path: Path):
-    """Keep one PhotoImage alive so Tk does not drop the window icon."""
-    global _ICON_PHOTO
-    if _ICON_PHOTO is not None:
+def _icon_photo(icon_path: Path, window=None):
+    """Keep one PhotoImage alive per Tk interpreter so Tk does not drop the icon."""
+    global _ICON_PHOTO, _ICON_PHOTO_INTERP
+    interp_key = id(getattr(window, "tk", None)) if window is not None else None
+    if _ICON_PHOTO is not None and _ICON_PHOTO_INTERP == interp_key:
         return _ICON_PHOTO
     if Image is None or ImageTk is None or not icon_path.exists():
         return None
     try:
-        _ICON_PHOTO = ImageTk.PhotoImage(Image.open(icon_path))
+        _ICON_PHOTO = ImageTk.PhotoImage(Image.open(icon_path), master=window)
+        _ICON_PHOTO_INTERP = interp_key
     except Exception:
         return None
     return _ICON_PHOTO
@@ -254,7 +278,7 @@ def _apply_icon_now(window, icon_path: Path) -> None:
     if not _window_exists(window) or not icon_path.exists():
         return
     try:
-        photo = _icon_photo(icon_path)
+        photo = _icon_photo(icon_path, window=window)
         if photo is not None:
             window.iconphoto(True, photo)
             window._shared_icon_photo = photo
@@ -290,11 +314,13 @@ def apply_window_icon(window, app_id: str = DEFAULT_APP_ID) -> Path:
                 )
             except Exception as _exc:
                 log_swallowed("resources.apply_window_icon", _exc)
-        try:
-            window.after_idle(lambda w=window, path=icon_path: _apply_icon_now(w, path))
-            window.after(250, lambda w=window, path=icon_path: _apply_icon_now(w, path))
-        except Exception as _exc:
-            log_swallowed("resources.apply_window_icon", _exc)
+        if not getattr(window, "_win32_icon_deferred_scheduled", False):
+            try:
+                window._win32_icon_deferred_scheduled = True
+                window.after_idle(lambda w=window, path=icon_path: _apply_icon_now(w, path))
+                window.after(250, lambda w=window, path=icon_path: _apply_icon_now(w, path))
+            except Exception as _exc:
+                log_swallowed("resources.apply_window_icon", _exc)
 
     install_window_icon_hook()
     return icon_path

@@ -680,6 +680,8 @@ class SelectionTriggerListener:
     def __init__(self, on_trigger, trigger_key: str = "Ctrl"):
         self._on_trigger = on_trigger
         self._trigger_key = trigger_key if trigger_key in TRIGGER_KEY_CHOICES else "Ctrl"
+        self._lock = threading.Lock()
+        self._started_event = threading.Event()
         self._running = False
         self._thread = None
         self._thread_id = None
@@ -714,29 +716,41 @@ class SelectionTriggerListener:
 
     @property
     def is_running(self) -> bool:
-        return self._running
+        return bool(self._running and self._thread is not None and self._thread.is_alive())
 
-    def start(self) -> bool:
-        if not IS_WINDOWS or self._running:
-            return self._running
-        self._running = True
-        self._thread = threading.Thread(
-            target=self._hook_loop,
-            daemon=True,
-            name="LingoLearnSelectionHook",
-        )
-        self._thread.start()
-        return True
+    def start(self, wait_timeout: float = 0.5) -> bool:
+        if not IS_WINDOWS:
+            return False
+        with self._lock:
+            if self.is_running:
+                return True
+            self._running = True
+            self._started_event.clear()
+            self._thread = threading.Thread(
+                target=self._hook_loop,
+                daemon=True,
+                name="LingoLearnSelectionHook",
+            )
+            self._thread.start()
+        self._started_event.wait(timeout=max(0.0, float(wait_timeout)))
+        return self.is_running
 
     def stop(self) -> None:
-        self._running = False
-        tid = self._thread_id
+        with self._lock:
+            self._running = False
+            tid = self._thread_id
+            thread = self._thread
         if IS_WINDOWS and tid:
             try:
                 _user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
             except Exception as _exc:
                 log_swallowed("lingolearn_app.SelectionTriggerListener.stop", _exc)
-        self._thread_id = None
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=0.6)
+        with self._lock:
+            if self._thread is thread and (thread is None or not thread.is_alive()):
+                self._thread = None
+                self._thread_id = None
 
     def _fire_async(self, x: int, y: int) -> None:
         now = time.monotonic()
@@ -853,12 +867,14 @@ class SelectionTriggerListener:
         self._kbd_cb = HOOKPROC(_kbd_proc)
         self._mouse_hook = _user32.SetWindowsHookExW(WH_MOUSE_LL, self._mouse_cb, None, 0)
         self._kbd_hook = _user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kbd_cb, None, 0)
+        self._started_event.set()
 
         msg = wintypes.MSG()
         try:
             while self._running and _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 pass
         finally:
+            self._running = False
             if self._mouse_hook:
                 _user32.UnhookWindowsHookEx(self._mouse_hook)
                 self._mouse_hook = None
@@ -866,6 +882,7 @@ class SelectionTriggerListener:
                 _user32.UnhookWindowsHookEx(self._kbd_hook)
                 self._kbd_hook = None
             self._thread_id = None
+            self._started_event.set()
 
 
 class LingoLearnController:
@@ -894,6 +911,8 @@ class LingoLearnController:
         self._lookup_seq = 0
         self._last_query = ""
         self._last_bangla = ""
+        self._last_health_check_at = 0.0
+        self._status_callbacks: list = []
 
         # Control window widget refs
         self._status_lbl = None
@@ -909,10 +928,30 @@ class LingoLearnController:
         self._vol_val_lbl = None
         self._lang_var = None
 
+    @property
+    def is_enabled(self) -> bool:
+        return bool(self.settings.get("enabled", True))
+
+    def register_status_callback(self, callback) -> None:
+        if callable(callback) and callback not in self._status_callbacks:
+            self._status_callbacks.append(callback)
+
+    def _notify_status_callbacks(self) -> None:
+        enabled = self.is_enabled
+        stale = []
+        for cb in list(self._status_callbacks):
+            try:
+                cb(enabled)
+            except Exception:
+                stale.append(cb)
+        for cb in stale:
+            if cb in self._status_callbacks:
+                self._status_callbacks.remove(cb)
+
     def _persist_settings(self) -> None:
         self.settings.update(
             {
-                "enabled": self.listener.is_running,
+                "enabled": self.is_enabled,
                 "trigger_key": self.listener.trigger_key,
                 "auto_speak": self.auto_speak,
                 "target_lang": self.target_lang,
@@ -925,6 +964,8 @@ class LingoLearnController:
         if host is None:
             return
         try:
+            if not host.winfo_exists():
+                return
             if self._poll_job is not None:
                 return
             self._poll_job = host.after(25, self._drain_events)
@@ -937,6 +978,8 @@ class LingoLearnController:
             while True:
                 kind, payload = self._event_queue.get_nowait()
                 if kind == "trigger":
+                    if not self.is_enabled:
+                        continue
                     text, x, y = payload
                     self.show_lens_popup(text, x=x, y=y, auto_speak=self.auto_speak)
                 elif kind == "result":
@@ -949,31 +992,90 @@ class LingoLearnController:
         except Exception as _exc:
             log_swallowed("lingolearn_app.LingoLearnController._drain_events", _exc)
 
-        if self.listener.is_running or (self._popup_win and self._popup_win.winfo_exists()):
+        # Keep background listener self-healing whenever enabled in settings,
+        # including while the main GUI is minimized/closed to the system tray.
+        if self.is_enabled:
+            now = time.monotonic()
+            if IS_WINDOWS and not self.listener.is_running and (now - self._last_health_check_at) >= 2.0:
+                self._last_health_check_at = now
+                self.listener.start()
+            self._schedule_poll()
+        elif self._popup_win and self._popup_win.winfo_exists():
             self._schedule_poll()
 
     def _on_selection_triggered(self, text: str, x: int, y: int) -> None:
+        if not self.is_enabled:
+            return
         self._event_queue.put(("trigger", (text, x, y)))
 
     def enable_listener(self) -> None:
+        self.settings["enabled"] = True
         if not self.listener.is_running:
             self.listener.start()
         self._schedule_poll()
         self._refresh_control_status()
+        self._notify_status_callbacks()
 
     def disable_listener(self) -> None:
+        self.settings["enabled"] = False
+        if self.listener.is_running:
+            self.listener.stop()
+        self._close_popup()
+        self._refresh_control_status()
+        self._notify_status_callbacks()
+
+    def set_enabled(self, enabled: bool, *, persist: bool = True) -> bool:
+        want = bool(enabled)
+        if want:
+            self.enable_listener()
+        else:
+            self.disable_listener()
+        if persist:
+            self._persist_settings()
+        return self.is_enabled
+
+    def ensure_background_state(self, parent=None) -> bool:
+        """Ensure background listener matches saved enabled setting (active in GUI or tray)."""
+        if parent is not None and self.parent is None:
+            self.parent = parent
+        if self.is_enabled:
+            if not self.listener.is_running:
+                self.listener.start()
+            self._schedule_poll()
+            self._refresh_control_status()
+            return True
         if self.listener.is_running:
             self.listener.stop()
         self._refresh_control_status()
+        return False
+
+    def close_ui_windows(self) -> None:
+        """Close visible LingoLearn windows while keeping the background listener alive."""
+        self._close_popup()
+        if self._control_win and self._control_win.winfo_exists():
+            try:
+                self._control_win.destroy()
+            except Exception as _exc:
+                log_swallowed("lingolearn_app.LingoLearnController.close_ui_windows", _exc)
+        self._control_win = None
+        if self.is_enabled:
+            self.ensure_background_state()
 
     def toggle_listener(self) -> None:
-        if self.listener.is_running:
-            self.disable_listener()
-        else:
-            self.enable_listener()
+        self.set_enabled(not self.is_enabled, persist=True)
 
     def shutdown(self) -> None:
-        self.disable_listener()
+        if self._poll_job is not None:
+            host = self.parent or self._control_win
+            if host is not None:
+                try:
+                    if host.winfo_exists():
+                        host.after_cancel(self._poll_job)
+                except Exception as _exc:
+                    log_swallowed("lingolearn_app.LingoLearnController.shutdown.poll", _exc)
+            self._poll_job = None
+        if self.listener.is_running:
+            self.listener.stop()
         self.speech.stop()
         self._close_popup()
         if self._control_win and self._control_win.winfo_exists():
@@ -1017,13 +1119,17 @@ class LingoLearnController:
             self._persist_settings()
 
     def trigger_from_hotkey(self, parent=None) -> None:
-        """Triggered by global hotkey: lookup selected text if any, otherwise open control panel."""
+        """Triggered by global hotkey: lookup selected text if enabled, otherwise do nothing in background."""
         if parent is not None and self.parent is None:
             self.parent = parent
-        self.enable_listener()
+        if not self.is_enabled:
+            return
+        self.ensure_background_state(parent=parent)
         cx, cy = _get_cursor_pos()
 
         def _capture_or_open():
+            if not self.is_enabled:
+                return
             text = _capture_selected_text()
             if text:
                 self._event_queue.put(("trigger", (text, cx, cy)))
@@ -1040,7 +1146,7 @@ class LingoLearnController:
     def _refresh_control_status(self) -> None:
         if not (self._control_win and self._control_win.winfo_exists()):
             return
-        active = self.listener.is_running
+        active = self.is_enabled and (self.listener.is_running or not IS_WINDOWS)
         tk_name = self.listener.trigger_key
         if self._status_lbl is not None:
             if active:
@@ -1418,6 +1524,7 @@ class LingoLearnController:
         self._position_popup(pop, x, y)
         pop.lift()
         try:
+            pop.update_idletasks()
             pop.focus_force()
         except Exception as _exc:
             log_swallowed("lingolearn_app.LingoLearnController.show_lens_popup", _exc)
@@ -1483,11 +1590,11 @@ class LingoLearnController:
             self._position_popup(pop, pop.winfo_x(), pop.winfo_y())
 
     def open_window(self, parent=None):
-        """Open the LingoLearn control & quick-lookup window and start the Ctrl+Select listener."""
+        """Open the LingoLearn control & quick-lookup window while respecting the saved enabled setting."""
         if parent is not None:
             self.parent = parent
 
-        self.enable_listener()
+        self.ensure_background_state(parent=self.parent)
 
         if self._control_win and self._control_win.winfo_exists():
             self._control_win.deiconify()
@@ -1868,23 +1975,40 @@ def get_lingolearn_controller(parent=None) -> LingoLearnController:
 def start_lingolearn_background(parent=None) -> LingoLearnController:
     """Start the selection listener silently in the background when enabled in saved settings."""
     ctrl = get_lingolearn_controller(parent=parent)
-    if ctrl.settings.get("enabled", True):
-        ctrl.enable_listener()
+    ctrl.ensure_background_state(parent=parent)
     return ctrl
 
 
+def ensure_lingolearn_background(parent=None) -> bool:
+    """Ensure LingoLearn's background listener stays active whenever enabled (GUI or tray)."""
+    ctrl = get_lingolearn_controller(parent=parent)
+    return ctrl.ensure_background_state(parent=parent)
+
+
+def set_lingolearn_enabled(enabled: bool, parent=None) -> bool:
+    """Enable or disable LingoLearn's background listener and persist the setting."""
+    ctrl = get_lingolearn_controller(parent=parent)
+    return ctrl.set_enabled(bool(enabled), persist=True)
+
+
+def close_lingolearn_windows() -> None:
+    """Close LingoLearn UI windows when hiding to tray without stopping the background listener."""
+    if _CONTROLLER is not None:
+        _CONTROLLER.close_ui_windows()
+
+
 def trigger_lingolearn_hotkey(parent=None) -> None:
-    """Global shortcut handler: lookup selected text if any, otherwise open LingoLearn panel."""
+    """Global shortcut handler: lookup selected text if LingoLearn is enabled in settings."""
     get_lingolearn_controller(parent=parent).trigger_from_hotkey(parent=parent)
 
 
 def open_lingolearn(parent=None):
-    """Open the LingoLearn tool window and activate the Ctrl+Selected Text listener."""
+    """Open the LingoLearn tool window while respecting the user's enabled/disabled setting."""
     return get_lingolearn_controller(parent=parent).open_window(parent=parent)
 
 
 def shutdown_lingolearn() -> None:
-    """Stop any running LingoLearn global hooks cleanly on app exit."""
+    """Stop any running LingoLearn global hooks cleanly on full app exit."""
     global _CONTROLLER
     if _CONTROLLER is not None:
         _CONTROLLER.shutdown()

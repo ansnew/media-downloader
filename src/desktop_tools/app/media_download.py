@@ -81,7 +81,13 @@ try:
         get_project_root,
         get_user_data_dir,
         present_tool_window,
+        refresh_win32_window_icon,
         set_windows_app_user_model_id,
+    )
+    from desktop_tools.shared.window_surface_guard import (
+        WindowSurfaceGuardian,
+        inspect_window_surface,
+        is_msix_startup_task_launch,
     )
     from desktop_tools.app.hub import tool_actions as hub_tool_actions
     from desktop_tools.app.platform.hotkeys import (
@@ -202,6 +208,34 @@ except Exception:
     def apply_window_icon(window, app_id="needyamin.media_downloader"):
         return APP_DIR / "assets" / "needyamin.ico"
 
+    def refresh_win32_window_icon(window, icon_path=None):
+        return None
+
+    def set_windows_app_user_model_id(app_id="needyamin.media_downloader"):
+        return None
+
+    def inspect_window_surface(widget):
+        return {"exists": False, "is_visible": False, "is_iconic": False, "offscreen": False, "desynced": False}
+
+    def is_msix_startup_task_launch():
+        return False
+
+    class WindowSurfaceGuardian:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            return None
+
+        def stop(self):
+            return None
+
+        def schedule_repaint(self, delays_ms=(0,)):
+            return None
+
+        def _cancel_repaint_jobs(self):
+            return None
+
     def center_window(window, parent=None):
         return None
 
@@ -314,7 +348,7 @@ except Exception:
     FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
 
     APP_FLAGS = {}
-    APP_VERSION_MAIN = "4.2.6"
+    APP_VERSION_MAIN = "4.2.7"
     DEBUG_MODE = False
     DOWNLOAD_ROOT_DIRNAME = "AnsNewTech Downloads"
     UI_QUEUE_POLL_MS = 150
@@ -672,18 +706,22 @@ quality_settings = {
 }
 
 def download_ffmpeg():
-    """Download and install FFmpeg."""
-    message_label = None
+    """Download and install FFmpeg (safe from both UI and worker threads)."""
+    on_main = threading.current_thread() is threading.main_thread()
+
+    def _run_ui(fn):
+        if on_main:
+            fn()
+        elif "ui_queue" in globals():
+            ui_queue.put(fn)
+
     try:
         begin_dep_job("ffmpeg", "FFmpeg download / update", "Downloading FFmpeg...", indeterminate=True)
-        message_label = show_loading("Downloading FFmpeg...")
+        _run_ui(lambda: show_loading("Downloading FFmpeg..."))
+
         def update_status(message, percent=None):
             ffmpeg_download_progress(message, percent)
-            if message_label:
-                try:
-                    message_label.config(text=message)
-                except Exception as _exc:
-                    log_swallowed("media_download.download_ffmpeg.update_status", _exc)
+            _run_ui(lambda msg=message: loading_label.config(text=msg) if loading_label is not None else None)
 
         ffmpeg_path, ffprobe_path = download_managed_ffmpeg(logger=ffmpeg_log, progress_callback=update_status)
         if ffmpeg_path and ffprobe_path:
@@ -691,19 +729,16 @@ def download_ffmpeg():
             return str(ffmpeg_path)
 
         ffmpeg_log("All FFmpeg download attempts failed.")
-        messagebox.showerror(
-            "FFmpeg Required",
-            "FFmpeg could not be installed automatically.\n\n" + get_ffmpeg_install_help(),
-        )
+        help_text = "FFmpeg could not be installed automatically.\n\n" + get_ffmpeg_install_help()
+        _run_ui(lambda msg=help_text: messagebox.showerror("FFmpeg Required", msg))
         return None
-            
+
     except Exception as e:
         log(f"Error downloading FFmpeg: {str(e)}")
         return None
     finally:
         end_dep_job("ffmpeg")
-        if message_label:
-            hide_loading(message_label)
+        _run_ui(hide_loading)
 
 def show_loading(message="Loading..."):
     """Show a loading animation with a message."""
@@ -1450,13 +1485,12 @@ def show_error_dialog(title, summary, details="", suggestion=""):
 def focus_url_entry(select_existing=False):
     """Bring focus back to the main URL field."""
     try:
-        root.deiconify()
-    except Exception as _exc:
-        log_swallowed("media_download.focus_url_entry", _exc)
-
-    try:
-        root.lift()
-        root.focus_force()
+        if "show_window" in globals():
+            show_window()
+        else:
+            root.deiconify()
+            root.lift()
+            root.focus_force()
     except Exception as _exc:
         log_swallowed("media_download.focus_url_entry", _exc)
 
@@ -1923,10 +1957,6 @@ root.title("Media Downloader")
 root.geometry("880x840")
 root.minsize(760, 740)
 root.configure(bg=THEME['bg'])
-try:
-    ICON_PATH = apply_window_icon(root, app_id="needyamin.media_downloader")
-except Exception as _exc:
-    log_swallowed("media_download.module", _exc)
 
 # Watch for show requests from later launches and reveal the window through
 # the clean Tk path (deiconify/lift/focus/repaint) instead of raw Win32 calls.
@@ -2785,12 +2815,12 @@ def open_lingolearn():
     hub_tool_actions.open_lingolearn(root=root, log=log, messagebox_module=messagebox)
 
 def trigger_lingolearn(event=None):
-    """Global hotkey handler for LingoLearn (lookup selected text or open panel)."""
+    """Global hotkey handler for LingoLearn (only active when enabled in settings)."""
     try:
         from desktop_tools.app.ui.lingolearn_app import trigger_lingolearn_hotkey
         trigger_lingolearn_hotkey(parent=root)
-    except Exception:
-        open_lingolearn()
+    except Exception as _exc:
+        log_swallowed("media_download.trigger_lingolearn", _exc)
     if event is not None:
         return "break"
 
@@ -6054,6 +6084,8 @@ def restore_default_settings(parent=None):
     quality_settings["format"] = defaults["format"]
     if "download_playlist" in globals():
         download_playlist.set(defaults["download_playlist"])
+    if "auto_update_packages_var" in globals():
+        auto_update_packages_var.set(defaults["auto_update_packages"])
     if "auto_catch_direct_links_var" in globals():
         auto_catch_direct_links_var.set(defaults["auto_catch_direct_links"])
     if "max_files_entry" in globals():
@@ -6063,6 +6095,12 @@ def restore_default_settings(parent=None):
         max_files_entry.configure(state="normal" if defaults["download_playlist"] else "disabled")
     apply_download_root(defaults["download_root"], persist=False)
     clear_custom_ffmpeg_paths()
+    try:
+        from desktop_tools.app.ui.lingolearn_app import set_lingolearn_enabled
+
+        set_lingolearn_enabled(True, parent=root)
+    except Exception as _exc:
+        log_swallowed("media_download.restore_default_settings.lingolearn", _exc)
     save_app_settings()
     start_ffmpeg_background_sync(force_update=False, user_initiated=True)
     log("Restored default settings.")
@@ -6102,6 +6140,12 @@ def open_settings_window(parent=None):
             _settings_window.transient(owner)
         except Exception as _exc:
             log_swallowed("media_download.open_settings_window", _exc)
+        refresh_ll = getattr(_settings_window, "_refresh_lingolearn_var", None)
+        if callable(refresh_ll):
+            try:
+                refresh_ll()
+            except Exception as _exc:
+                log_swallowed("media_download.open_settings_window.refresh_ll", _exc)
         _settings_window.deiconify()
         center_window(_settings_window, owner)
         _settings_window.lift()
@@ -6285,24 +6329,48 @@ def open_settings_window(parent=None):
 
     try:
         from desktop_tools.app.ui.lingolearn_app import (
+            get_lingolearn_controller,
             load_lingolearn_settings,
+            set_lingolearn_enabled,
         )
         _ll_initial = bool(load_lingolearn_settings().get("enabled", True))
     except Exception:
+        get_lingolearn_controller = None
+        load_lingolearn_settings = None
+        set_lingolearn_enabled = None
         _ll_initial = True
 
     lingolearn_enabled_var = tk.BooleanVar(value=_ll_initial)
 
+    def _sync_lingolearn_var(enabled_val=None):
+        if not win.winfo_exists():
+            return
+        if enabled_val is None and load_lingolearn_settings is not None:
+            try:
+                enabled_val = bool(load_lingolearn_settings().get("enabled", True))
+            except Exception as _exc:
+                log_swallowed("media_download.open_settings_window._sync_lingolearn_var", _exc)
+                return
+        if enabled_val is not None and bool(lingolearn_enabled_var.get()) != bool(enabled_val):
+            lingolearn_enabled_var.set(bool(enabled_val))
+
+    win._refresh_lingolearn_var = _sync_lingolearn_var
+    if get_lingolearn_controller is not None:
+        try:
+            get_lingolearn_controller(parent=root).register_status_callback(_sync_lingolearn_var)
+        except Exception as _exc:
+            log_swallowed("media_download.open_settings_window.register_ll_cb", _exc)
+
     def _toggle_lingolearn_from_settings():
         try:
-            from desktop_tools.app.ui.lingolearn_app import get_lingolearn_controller
-            ctrl = get_lingolearn_controller(parent=root)
-            if lingolearn_enabled_var.get():
-                ctrl.enable_listener()
+            desired = bool(lingolearn_enabled_var.get())
+            if set_lingolearn_enabled is not None:
+                actual = set_lingolearn_enabled(desired, parent=root)
             else:
-                ctrl.disable_listener()
-            ctrl._persist_settings()
-            log(f"LingoLearn background listener {'enabled' if lingolearn_enabled_var.get() else 'disabled'}.")
+                from desktop_tools.app.ui.lingolearn_app import set_lingolearn_enabled as _set_ll
+                actual = _set_ll(desired, parent=root)
+            lingolearn_enabled_var.set(bool(actual))
+            log(f"LingoLearn background listener {'enabled' if actual else 'disabled'}.")
         except Exception as exc:
             log(f"Could not update LingoLearn setting: {exc}")
 
@@ -8327,14 +8395,34 @@ def create_tray_icon():
         log_swallowed("tray.create", e)
         log(f"Error creating tray icon: {e}")
 
-def close_hub_owned_windows():
-    """Close auxiliary windows owned by the main hub."""
+def _ensure_lingolearn_background_state():
+    """Keep LingoLearn's background listener aligned with user settings (GUI or tray)."""
+    try:
+        from desktop_tools.app.ui.lingolearn_app import ensure_lingolearn_background
+
+        ensure_lingolearn_background(parent=root)
+    except Exception as _exc:
+        log_swallowed("media_download._ensure_lingolearn_background_state", _exc)
+
+
+def close_hub_owned_windows(*, stop_background_services=False):
+    """Close auxiliary windows owned by the main hub.
+
+    When ``stop_background_services`` is False (hiding to system tray), only
+    visible LingoLearn panels are closed so its background phonetics listener
+    remains active unless disabled in Settings.
+    """
     close_download_list_window()
     close_about_window()
     close_about_me_window()
     try:
-        from desktop_tools.app.ui.lingolearn_app import shutdown_lingolearn
-        shutdown_lingolearn()
+        if stop_background_services:
+            from desktop_tools.app.ui.lingolearn_app import shutdown_lingolearn
+            shutdown_lingolearn()
+        else:
+            from desktop_tools.app.ui.lingolearn_app import close_lingolearn_windows
+            close_lingolearn_windows()
+            _ensure_lingolearn_background_state()
     except Exception as _exc:
         log_swallowed("media_download.close_hub_owned_windows", _exc)
     try:
@@ -8349,7 +8437,7 @@ def close_hub_owned_windows():
         log_swallowed("media_download.close_hub_owned_windows", _exc)
 
 
-def shutdown_hub_tools():
+def shutdown_hub_tools(*, stop_background_services=False):
     """Close Anika, tool windows, and hub-owned dialogs."""
     try:
         from desktop_tools.app.hub.tool_lifecycle import close_all_hub_tools
@@ -8358,21 +8446,36 @@ def shutdown_hub_tools():
     except Exception as exc:
         log(f"Error closing hub tools: {exc}")
     try:
-        close_hub_owned_windows()
+        close_hub_owned_windows(stop_background_services=stop_background_services)
     except Exception as exc:
         log(f"Error closing hub windows: {exc}")
 
 
 def exit_application():
-    """Fully exit the app after closing child tools."""
-    shutdown_hub_tools()
+    """Fully exit the app after closing child tools and background services."""
+    shutdown_hub_tools(stop_background_services=True)
     try:
         root.quit()
     except Exception as exc:
         log(f"Error exiting application: {exc}")
 
+_minimize_hide_job = None
+_surface_guardian = None
+
+
+def _cancel_pending_minimize_hide():
+    global _minimize_hide_job
+    if _minimize_hide_job is not None:
+        try:
+            if root.winfo_exists():
+                root.after_cancel(_minimize_hide_job)
+        except Exception as _exc:
+            log_swallowed("media_download._cancel_pending_minimize_hide", _exc)
+        _minimize_hide_job = None
+
+
 def _force_root_repaint(_event=None):
-    """Force Windows DWM + Tk to repaint the main window and menubar cleanly."""
+    """Force Windows DWM + Tk to repaint the main window, all children, and menubar cleanly."""
     try:
         from desktop_tools.shared.capture_privacy import force_window_repaint
 
@@ -8385,41 +8488,75 @@ def _force_root_repaint(_event=None):
 
 
 def show_window():
-    """Show the main window cleanly without triggering RDW_ERASE white-screen."""
+    """Show the main window cleanly and guarantee menubar + child widgets paint."""
     try:
+        _cancel_pending_minimize_hide()
+        pre_surface = inspect_window_surface(root)
         root.deiconify()
-        if root.state() == "iconic":
-            root.state("normal")
-        apply_window_icon(root, app_id="needyamin.media_downloader")
+        if root.state() != "normal" or pre_surface.get("is_iconic"):
+            try:
+                root.state("normal")
+            except Exception as _exc:
+                log_swallowed("media_download.show_window.state_normal", _exc)
+        post_surface = inspect_window_surface(root)
+        if post_surface.get("offscreen"):
+            center_window(root)
+        refresh_win32_window_icon(root, ICON_PATH)
         root.lift()
         root.focus_force()
         root.update_idletasks()
-        root.after_idle(_force_root_repaint)
+        if _surface_guardian is not None:
+            _surface_guardian.schedule_repaint((0, 80, 260))
+        else:
+            root.after_idle(_force_root_repaint)
+            root.after(80, _force_root_repaint)
+            root.after(260, _force_root_repaint)
+        _ensure_lingolearn_background_state()
     except Exception as _exc:
         log_swallowed("media_download.show_window", _exc)
 
+
 def hide_window():
-    """Hide the window to system tray and close child tools."""
-    shutdown_hub_tools()
+    """Hide the window to system tray while keeping enabled background services (LingoLearn) active."""
+    _cancel_pending_minimize_hide()
+    if _surface_guardian is not None:
+        _surface_guardian._cancel_repaint_jobs()
+    shutdown_hub_tools(stop_background_services=False)
     root.withdraw()
     if tray_icon is None or tray_thread is None or not tray_thread.is_alive():
         create_tray_icon()
+    _ensure_lingolearn_background_state()
+
 
 def on_minimize(event):
-    """Handle window minimize event without racing Windows' minimize animation."""
+    """Handle window minimize event after Windows' minimize animation completes."""
+    global _minimize_hide_job
     if event.widget == root and root.state() == 'iconic':
+        _cancel_pending_minimize_hide()
+
         def _finish_minimize():
+            global _minimize_hide_job
+            _minimize_hide_job = None
             try:
                 if root.winfo_exists() and root.state() == 'iconic':
                     hide_window()
             except Exception as _exc:
                 log_swallowed("media_download.on_minimize._finish_minimize", _exc)
-        root.after(20, _finish_minimize)
+
+        # Wait past Windows 11's ~200ms minimize animation so withdrawing does
+        # not race DWM's active snapshot animation or Win+D restore.
+        _minimize_hide_job = root.after(220, _finish_minimize)
+
 
 def on_map(event):
     """Ensure the main window repaints cleanly whenever restored from taskbar/tray/DWM."""
     if event.widget == root:
-        root.after(20, _force_root_repaint)
+        _cancel_pending_minimize_hide()
+        if _surface_guardian is not None:
+            _surface_guardian.schedule_repaint((0, 80, 260))
+        else:
+            root.after_idle(_force_root_repaint)
+            root.after(80, _force_root_repaint)
 
 def on_close():
     """Handle window close event."""
@@ -8563,9 +8700,7 @@ def cancel_download():
         log("Cancellation requested by user")
         
         # Ensure window stays visible after cancellation
-        root.deiconify()
-        root.lift()
-        root.focus_force()
+        show_window()
     except Exception as e:
         log(f"Error during cancellation: {str(e)}")
 
@@ -8986,18 +9121,21 @@ def download_media(is_audio, url=None):
         except yt_dlp.utils.DownloadError as e:
             # This block will only be reached for errors not caught in the inner try block
             if not download_cancelled:  # Only show error if not cancelled
-                log(f"Uncaught download error: {str(e)}")
-                messagebox.showerror("Download Error", f"Download failed: {str(e)}")
+                err_msg = str(e)
+                log(f"Uncaught download error: {err_msg}")
+                ui_queue.put(lambda m=err_msg: messagebox.showerror("Download Error", f"Download failed: {m}"))
         except Exception as e:
             if not download_cancelled:  # Only show error if not cancelled
-                log(f"Unexpected error: {str(e)}")
-                messagebox.showerror("Error", f"An unexpected error occurred: {str(e)}")
+                err_msg = str(e)
+                log(f"Unexpected error: {err_msg}")
+                ui_queue.put(lambda m=err_msg: messagebox.showerror("Error", f"An unexpected error occurred: {m}"))
         finally:
             ydl_instance = None
 
     except Exception as e:
         if not download_cancelled:  # Only show error if not cancelled
-            messagebox.showerror("Error", f"Error occurred:\n{e}")
+            err_msg = str(e)
+            ui_queue.put(lambda m=err_msg: messagebox.showerror("Error", f"Error occurred:\n{m}"))
     finally:
         ui_queue.put(hide_loading)  # Hide loading animation on Tk thread
         if not download_cancelled:
@@ -9182,6 +9320,13 @@ if __name__ == "__main__":
 
         create_tray_icon()
         start_screenshot_hotkey_listener()
+        _surface_guardian = WindowSurfaceGuardian(
+            root,
+            enqueue_ui=ui_queue.put,
+            on_desync_heal=show_window,
+            enable_system_watcher=IS_WINDOWS,
+        )
+        _surface_guardian.start()
         try:
             from desktop_tools.app.ui.lingolearn_app import start_lingolearn_background
             start_lingolearn_background(parent=root)
@@ -9199,10 +9344,11 @@ if __name__ == "__main__":
             threading.Thread(target=_refresh_msix_autostart, daemon=True).start()
 
         # Start silently in the system tray when launched automatically at Windows logon
+        # (including MSIX desktop:StartupTask activations that pass no CLI flags).
         launched_by_autostart = any(
             arg.lower() in {"--autostart", "--minimized", "-minimized"}
             for arg in sys.argv[1:]
-        )
+        ) or (_is_msix_packaged() and is_msix_startup_task_launch())
         if launched_by_autostart:
             root.withdraw()
         else:
@@ -9213,7 +9359,13 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         sys.exit(0)
     finally:
-        shutdown_hub_tools()
+        if _surface_guardian is not None:
+            try:
+                _surface_guardian.stop()
+            except Exception as _exc:
+                log_swallowed("media_download.module.surface_guardian_stop", _exc)
+            _surface_guardian = None
+        shutdown_hub_tools(stop_background_services=True)
         stop_screenshot_hotkey_listener()
         if tray_icon is not None:
             try:

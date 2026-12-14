@@ -17,6 +17,20 @@ WDA_EXCLUDEFROMCAPTURE = 0x00000011
 WDA_NONE = 0x00000000
 GA_ROOT = 2
 
+# Safe non-erasing RedrawWindow flags for Tk 8.6/9.0 on Windows:
+# - RDW_INVALIDATE (0x0001): invalidate the outer TkTopLevel wrapper
+# - RDW_ALLCHILDREN (0x0080): also invalidate all TkChild descendants (required
+#   because TkTopLevel sets WS_CLIPCHILDREN, which otherwise clips children out
+#   of a plain InvalidateRect on the parent HWND)
+# - RDW_FRAME (0x0400): repaint the non-client frame and native HMENU menubar
+# NEVER pass RDW_ERASE (0x0004) or RDW_UPDATENOW (0x0100): Tk paints
+# asynchronously via Tcl idle callbacks, so synchronous erase+validate leaves
+# the HWND blank white.
+RDW_INVALIDATE = 0x0001
+RDW_ALLCHILDREN = 0x0080
+RDW_FRAME = 0x0400
+SAFE_TK_REDRAW_FLAGS = RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME
+
 
 def _user32():
     if sys.platform != "win32":
@@ -35,6 +49,14 @@ def _user32():
             u32.RedrawWindow.restype = wintypes.BOOL
             u32.InvalidateRect.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.BOOL]
             u32.InvalidateRect.restype = wintypes.BOOL
+            u32.DrawMenuBar.argtypes = [wintypes.HWND]
+            u32.DrawMenuBar.restype = wintypes.BOOL
+            u32.GetMenu.argtypes = [wintypes.HWND]
+            u32.GetMenu.restype = wintypes.HMENU
+            u32.IsWindowVisible.argtypes = [wintypes.HWND]
+            u32.IsWindowVisible.restype = wintypes.BOOL
+            u32.IsIconic.argtypes = [wintypes.HWND]
+            u32.IsIconic.restype = wintypes.BOOL
             u32.SetWindowPos.argtypes = [
                 wintypes.HWND, wintypes.HWND,
                 ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -88,32 +110,40 @@ def _walk_windows(widget):
 
 
 def force_window_repaint(widget) -> None:
-    """Safely ask Windows + Tk to repaint a window without erasing it to white.
+    """Safely ask Windows + Tk to repaint a window, its child widgets, and its menubar.
 
-    Note: Never pass RDW_ERASE | RDW_UPDATENOW to Tk 8.6 windows on Windows —
-    Tk paints asynchronously via Tcl idle callbacks, so synchronous erase+validate
-    leaves the HWND blank white. InvalidateRect(..., False) + update_idletasks()
-    triggers a clean Tk Expose redraw with zero white flash.
+    TkTopLevel on Windows sets WS_CLIPCHILDREN, so calling InvalidateRect on
+    the outer wrapper HWND alone skips every TkChild widget AND skips the
+    non-client native HMENU menubar. Passing RDW_INVALIDATE | RDW_ALLCHILDREN |
+    RDW_FRAME (without RDW_ERASE or RDW_UPDATENOW) plus DrawMenuBar invalidates
+    every child widget and the menubar without erasing the surface to white.
     """
     if widget is None:
         return
     try:
         if not widget.winfo_exists():
             return
-        widget.update_idletasks()
+        if hasattr(widget, "state") and str(widget.state()) in {"withdrawn", "iconic"}:
+            return
     except Exception:
         return
     user32 = _user32()
-    if user32 is None:
-        return
-    hwnd = _root_hwnd(widget)
-    if not hwnd:
-        return
+    if user32 is not None:
+        hwnd = _root_hwnd(widget)
+        if hwnd:
+            try:
+                if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                    return
+                user32.RedrawWindow(hwnd, None, None, SAFE_TK_REDRAW_FLAGS)
+                if user32.GetMenu(hwnd):
+                    user32.DrawMenuBar(hwnd)
+            except Exception as _exc:
+                log_swallowed("capture_privacy.force_window_repaint", _exc)
     try:
-        # Invalidate without bErase (False) so Tk repaints cleanly on its idle loop
-        user32.InvalidateRect(hwnd, None, False)
+        if widget.winfo_exists():
+            widget.update_idletasks()
     except Exception as _exc:
-        log_swallowed("capture_privacy.force_window_repaint", _exc)
+        log_swallowed("capture_privacy.force_window_repaint.idletasks", _exc)
 
 
 def set_app_windows_capture_exclusion(root_widget, exclude: bool) -> list:
