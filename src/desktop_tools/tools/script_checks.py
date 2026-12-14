@@ -198,6 +198,12 @@ def check_preview_and_preflight() -> None:
     preview_main()
 
 
+def check_download_pipeline() -> None:
+    from desktop_tools.tools.download_checks import main as download_main
+
+    download_main()
+
+
 def main() -> None:
     check_compile_all()
     check_anika_main_help()
@@ -217,6 +223,7 @@ def main() -> None:
     check_url_guard()
     check_config()
     check_preview_and_preflight()
+    check_download_pipeline()
     print("Script checks passed.")
 
 

@@ -741,8 +741,12 @@ def download_ffmpeg():
         _run_ui(hide_loading)
 
 def show_loading(message="Loading..."):
-    """Show a loading animation with a message."""
+    """Show a loading animation with a message (thread-safe)."""
     global loading_gif, loading_label
+    if threading.current_thread() is not threading.main_thread():
+        if "ui_queue" in globals():
+            ui_queue.put(lambda msg=message: show_loading(msg))
+        return None
     try:
         if loading_gif is None:
             loading_gif = create_loading_icon()
@@ -759,8 +763,12 @@ def show_loading(message="Loading..."):
         return None
 
 def hide_loading(label=None):
-    """Hide the loading animation."""
+    """Hide the loading animation (thread-safe)."""
     global loading_label
+    if threading.current_thread() is not threading.main_thread():
+        if "ui_queue" in globals():
+            ui_queue.put(hide_loading)
+        return
     try:
         if label:
             label.place_forget()
@@ -1342,8 +1350,14 @@ def copy_error_details(details):
         messagebox.showerror("Copy Failed", f"Could not copy the error details:\n{e}")
 
 def show_error_dialog(title, summary, details="", suggestion=""):
-    """Show a nicer custom error dialog instead of a raw messagebox."""
+    """Show a nicer custom error dialog instead of a raw messagebox (thread-safe)."""
     global error_dialog_window
+    if threading.current_thread() is not threading.main_thread():
+        if "ui_queue" in globals():
+            ui_queue.put(
+                lambda t=title, s=summary, d=details, g=suggestion: show_error_dialog(t, s, d, g)
+            )
+        return
 
     if error_dialog_window and error_dialog_window.winfo_exists():
         error_dialog_window.destroy()
@@ -2055,21 +2069,42 @@ def get_available_browser_cookie_sources():
     return candidates
 
 def is_youtube_bot_or_login_error(error):
-    """Detect common YouTube anti-bot and sign-in challenge failures."""
+    """Detect common anti-bot, cookie, and sign-in challenge failures."""
     error_text = str(error).lower()
     indicators = [
         "http error 429",
+        "http error 403",
         "sign in to confirm you’re not a bot",
         "sign in to confirm you're not a bot",
         "login_required",
         "cookies-from-browser",
+        "use --cookies",
+        "sign in",
+        "logged-in",
+        "logged in",
         "no supported javascript runtime",
     ]
     return any(indicator in error_text for indicator in indicators)
 
+
+def _is_browser_cookie_read_error(error):
+    """Return True when a cookie fallback failed locally reading/decrypting a browser DB."""
+    error_text = str(error).lower()
+    cookie_db_indicators = [
+        "could not copy",
+        "cookie database",
+        "failed to decrypt",
+        "dpapi",
+        "could not find",
+        "permission denied",
+        "keyring",
+    ]
+    return any(indicator in error_text for indicator in cookie_db_indicators)
+
+
 def try_extract_info_with_youtube_fallbacks(url, ydl_opts, extract_error):
-    """Retry YouTube extraction with browser cookies when anti-bot protection triggers."""
-    if not is_youtube_url(url) or not is_youtube_bot_or_login_error(extract_error):
+    """Retry extraction with browser cookies when anti-bot or login protection triggers."""
+    if not is_youtube_bot_or_login_error(extract_error):
         return None, None, extract_error
 
     browser_sources = get_available_browser_cookie_sources()
@@ -2079,16 +2114,21 @@ def try_extract_info_with_youtube_fallbacks(url, ydl_opts, extract_error):
     last_error = extract_error
     for browser_name in browser_sources:
         retry_opts = dict(ydl_opts)
+        retry_opts['ignoreerrors'] = False
         retry_opts['cookiesfrombrowser'] = (browser_name,)
         try:
-            log(f"Trying YouTube browser-cookie fallback with {browser_name}...")
+            log(f"Trying browser-cookie fallback with {browser_name}...")
             candidate_ydl = yt_dlp.YoutubeDL(retry_opts)
             info = candidate_ydl.extract_info(url, download=False)
-            log(f"YouTube extraction succeeded using {browser_name} browser cookies.")
-            return candidate_ydl, info, None
+            if info:
+                log(f"Extraction succeeded using {browser_name} browser cookies.")
+                return candidate_ydl, info, None
         except Exception as cookie_error:
-            last_error = cookie_error
             debug_log(f"{browser_name} cookie fallback failed: {cookie_error}")
+            # Preserve the real site/extractor error instead of replacing it with
+            # local Chrome DPAPI or locked Edge cookie DB read errors.
+            if not _is_browser_cookie_read_error(cookie_error):
+                last_error = cookie_error
 
     return None, None, last_error
 
@@ -4854,15 +4894,39 @@ def threaded_download(is_audio):
     if not validated_url:
         return
 
+    # Capture Tk state and any interactive confirmation on the main thread
+    # so the download worker thread never touches Tk widgets directly.
+    is_playlist = (
+        'playlist' in validated_url.lower()
+        or 'list=' in validated_url.lower()
+        or '/sets/' in validated_url.lower()
+    )
+    playlist_checked = bool(download_playlist.get()) if 'download_playlist' in globals() else False
+    if is_playlist and not playlist_checked:
+        if not messagebox.askyesno(
+            "Playlist Detected",
+            "This appears to be a playlist URL. Would you like to download the entire playlist?\n\n"
+            "If not, only the first video will be downloaded.",
+        ):
+            is_playlist = False
+
+    download_options = {
+        "video_quality": video_quality_var.get() if 'video_quality_var' in globals() else quality_settings['video_quality'],
+        "audio_quality": audio_quality_var.get() if 'audio_quality_var' in globals() else quality_settings['audio_quality'],
+        "format": format_var.get() if 'format_var' in globals() else quality_settings['format'],
+        "is_playlist": is_playlist,
+        "max_files": int(current_max_files_value()),
+    }
+
     disable_buttons()
 
     def download_thread():
         global current_download_thread
         try:
-            download_media(is_audio, validated_url)
+            download_media(is_audio, validated_url, download_options=download_options)
         finally:
-            ui_queue.put(enable_buttons)
             current_download_thread = None
+            ui_queue.put(enable_buttons)
 
     current_download_thread = threading.Thread(target=download_thread, daemon=True)
     current_download_thread.start()
@@ -7392,11 +7456,30 @@ def _fetch_url_preview_worker(url, request_id, cancel_event=None):
         'skip_download': True,
         'extract_flat': True,
     }
+    if is_youtube_url(url):
+        js_runtimes = get_available_ytdlp_js_runtimes()
+        if js_runtimes:
+            ydl_opts['js_runtimes'] = js_runtimes
+            ydl_opts['remote_components'] = ['ejs:github']
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as preview_ydl:
             info = preview_ydl.extract_info(url, download=False)
-    except Exception:
+    except Exception as preview_err:
         info = None
+        if is_youtube_bot_or_login_error(preview_err):
+            for browser_name in get_available_browser_cookie_sources():
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                try:
+                    cookie_opts = dict(ydl_opts, cookiesfrombrowser=(browser_name,))
+                    with yt_dlp.YoutubeDL(cookie_opts) as preview_ydl:
+                        info = preview_ydl.extract_info(url, download=False)
+                    if info:
+                        ydl_opts = cookie_opts
+                        break
+                except Exception as _cookie_err:
+                    log_swallowed("media_download._fetch_url_preview_worker.cookies", _cookie_err)
+                    info = None
 
     if cancel_event is not None and cancel_event.is_set():
         return
@@ -8575,7 +8658,11 @@ root.bind_all('<Control-Shift-A>', trigger_anika)
 
 # Update progress function to show percentage in status
 def update_progress(percent, message=None):
-    """Update the progress bar and label."""
+    """Update the progress bar and label (thread-safe)."""
+    if threading.current_thread() is not threading.main_thread():
+        if "ui_queue" in globals():
+            ui_queue.put(lambda p=percent, m=message: update_progress(p, m))
+        return
     try:
         if message == "Ready to download" and not is_site_download_running():
             show_progress_section(None)
@@ -8704,19 +8791,31 @@ def cancel_download():
     except Exception as e:
         log(f"Error during cancellation: {str(e)}")
 
-def download_media(is_audio, url=None):
+def _show_messagebox_error_threadsafe(title, message):
+    """Show a Tk error messagebox safely from either main or worker threads."""
+    if threading.current_thread() is threading.main_thread():
+        messagebox.showerror(title, message)
+    elif "ui_queue" in globals():
+        ui_queue.put(lambda t=title, m=message: messagebox.showerror(t, m))
+
+
+def download_media(is_audio, url=None, download_options=None):
     """Download media from the provided URL."""
     global ffmpeg_path, download_cancelled, ydl_instance
     download_cancelled = False  # Reset cancellation flag
     cancel_event.clear()
     ydl_instance = None  # Reset yt-dlp instance
+    opts_snapshot = dict(download_options or {})
     
     try:
         update_progress(0, "Starting download...")  # Initialize progress bar
         
         # Verify output directories exist
         if not verify_output_directories():
-            messagebox.showerror("Error", "Failed to create output directories. Check permissions and disk space.")
+            _show_messagebox_error_threadsafe(
+                "Error",
+                "Failed to create output directories. Check permissions and disk space.",
+            )
             hide_loading()
             update_progress(0, "Ready to download")
             return
@@ -8726,7 +8825,7 @@ def download_media(is_audio, url=None):
             check_disk_space_for_download(downloads_path, expected_bytes=0)
         except DirectDownloadError as space_exc:
             log(f"Download aborted: {space_exc}")
-            messagebox.showerror("Insufficient Disk Space", str(space_exc))
+            _show_messagebox_error_threadsafe("Insufficient Disk Space", str(space_exc))
             hide_loading()
             update_progress(0, "Ready to download")
             return
@@ -8736,7 +8835,7 @@ def download_media(is_audio, url=None):
             log("FFmpeg not found. Attempting to download...")
             ffmpeg_path = download_ffmpeg()
             if not ffmpeg_path or not os.path.exists(ffmpeg_path):
-                messagebox.showerror(
+                _show_messagebox_error_threadsafe(
                     "FFmpeg Required",
                     "FFmpeg is required but could not be installed automatically.\n\n"
                     + get_ffmpeg_install_help(),
@@ -8745,10 +8844,22 @@ def download_media(is_audio, url=None):
                 update_progress(0, "Ready to download")
                 return
         
-        # Get current quality settings
-        current_video_quality = video_quality_var.get()
-        current_audio_quality = audio_quality_var.get()
-        current_format = format_var.get()
+        # Get current quality settings (prefer main-thread snapshot when running on worker thread)
+        current_video_quality = opts_snapshot.get("video_quality") or (
+            video_quality_var.get()
+            if threading.current_thread() is threading.main_thread() and 'video_quality_var' in globals()
+            else quality_settings['video_quality']
+        )
+        current_audio_quality = opts_snapshot.get("audio_quality") or (
+            audio_quality_var.get()
+            if threading.current_thread() is threading.main_thread() and 'audio_quality_var' in globals()
+            else quality_settings['audio_quality']
+        )
+        current_format = opts_snapshot.get("format") or (
+            format_var.get()
+            if threading.current_thread() is threading.main_thread() and 'format_var' in globals()
+            else quality_settings['format']
+        )
         
         # Update quality settings dictionary
         quality_settings['video_quality'] = current_video_quality
@@ -8756,7 +8867,7 @@ def download_media(is_audio, url=None):
         quality_settings['format'] = current_format
         
         url = str(url or "").strip()
-        if not url:
+        if not url and threading.current_thread() is threading.main_thread():
             url = url_entry.get().strip()
         if not url:
             show_url_validation_dialog_threadsafe("")
@@ -8765,23 +8876,36 @@ def download_media(is_audio, url=None):
             return
 
         # Check if URL is a playlist
-        is_playlist = ('playlist' in url.lower() or 
-                       'list=' in url.lower() or 
-                       '/sets/' in url.lower())  # Handle SoundCloud sets
-                       
-        if is_playlist and not download_playlist.get():
-            if not messagebox.askyesno("Playlist Detected", 
-                "This appears to be a playlist URL. Would you like to download the entire playlist?\n\n"
-                "If not, only the first video will be downloaded."):
-                is_playlist = False
+        if "is_playlist" in opts_snapshot:
+            is_playlist = bool(opts_snapshot["is_playlist"])
+        else:
+            is_playlist = (
+                'playlist' in url.lower()
+                or 'list=' in url.lower()
+                or '/sets/' in url.lower()
+            )
+            if (
+                is_playlist
+                and threading.current_thread() is threading.main_thread()
+                and not download_playlist.get()
+            ):
+                if not messagebox.askyesno(
+                    "Playlist Detected",
+                    "This appears to be a playlist URL. Would you like to download the entire playlist?\n\n"
+                    "If not, only the first video will be downloaded.",
+                ):
+                    is_playlist = False
         if is_youtube_url(url) and not is_playlist:
             normalized_url = strip_youtube_playlist_context(url)
             if normalized_url != url:
                 log("Removed YouTube playlist context and kept only the selected video.")
                 url = normalized_url
 
-        max_files = max_files_entry.get() or '100'
-        max_files = int(sanitize_max_files(max_files))
+        if "max_files" in opts_snapshot:
+            max_files = int(sanitize_max_files(opts_snapshot["max_files"]))
+        else:
+            raw_max = max_files_entry.get() if threading.current_thread() is threading.main_thread() else app_settings.get('max_files', '100')
+            max_files = int(sanitize_max_files(raw_max or '100'))
 
         # Set the appropriate output directory
         if is_playlist:
@@ -8844,28 +8968,28 @@ def download_media(is_audio, url=None):
             'no_warnings': False,
             'nocheckcertificate': True,  # Avoid certificate issues
             'nooverwrites': True,
-            'ignoreerrors': True,  # Don't stop on errors
+            # Keep ignoreerrors=False for single videos and during info extraction
+            # so yt-dlp raises the real DownloadError (allowing cookie/client
+            # fallbacks and meaningful error messages instead of silently failing).
+            'ignoreerrors': False,
             'continuedl': True,
             'ffmpeg_location': ffmpeg_path,
             'merge_output_format': current_format,
-            'verbose': True,
+            'verbose': DEBUG_MODE,
             'outtmpl': output_template,
             'playlist_items': f'1-{max_files}' if is_playlist else None,
             'noplaylist': not is_playlist,
-            'ssl_verify': False,  # Disable SSL verification to avoid certificate issues
             'source_address': None,
             'socket_timeout': 30,
             'retries': 10,
             'extractor_retries': 10,
-            'http_headers': {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
-            }
         }
 
         if is_youtube_url(url):
             js_runtimes = get_available_ytdlp_js_runtimes()
             if js_runtimes:
                 ydl_opts['js_runtimes'] = js_runtimes
+                ydl_opts['remote_components'] = ['ejs:github']
                 debug_log(f"Using yt-dlp JS runtimes: {', '.join(js_runtimes.keys())}")
         
         # Configure postprocessor based on download type and quality settings
@@ -8894,6 +9018,9 @@ def download_media(is_audio, url=None):
                 if retry_ydl is not None and retry_info is not None:
                     ydl_instance = retry_ydl
                     info = retry_info
+                    # Keep the working cookie source in ydl_opts for any fallback download too
+                    if getattr(retry_ydl, "params", None) and retry_ydl.params.get("cookiesfrombrowser"):
+                        ydl_opts["cookiesfrombrowser"] = retry_ydl.params["cookiesfrombrowser"]
                 else:
                     extract_error = retry_error or extract_error
                     debug_log(f"Error extracting info: {str(extract_error)}")
@@ -8905,13 +9032,19 @@ def download_media(is_audio, url=None):
                         "Try checking the URL, waiting a bit, or switching to another public video link. "
                         "If the site changed recently, yt-dlp may also need an update."
                     )
-                    if is_youtube_url(url) and is_youtube_bot_or_login_error(extract_error):
+                    if is_youtube_bot_or_login_error(extract_error):
                         browser_sources = get_available_browser_cookie_sources()
                         browser_hint = ", ".join(browser_sources) if browser_sources else "a signed-in supported browser"
-                        suggestion = (
-                            "YouTube is asking for a sign-in or anti-bot confirmation. "
-                            f"Make sure you are signed in to YouTube in {browser_hint}, then try again."
-                        )
+                        if is_youtube_url(url):
+                            suggestion = (
+                                "YouTube is asking for a sign-in or anti-bot confirmation. "
+                                f"Make sure you are signed in to YouTube in {browser_hint} (Firefox works best on Windows), then try again."
+                            )
+                        else:
+                            suggestion = (
+                                "This site requires sign-in cookies or anti-bot verification. "
+                                f"Make sure you are signed in on this site in {browser_hint} (Firefox works best on Windows), then try again."
+                            )
                     show_error_dialog(
                         "Could Not Read Media Info",
                         "We couldn't extract media information from this link.",
@@ -8928,6 +9061,9 @@ def download_media(is_audio, url=None):
                 log(f"Playlist: {info.get('title', 'Untitled')}")
                 entries_count = len(list(info.get('entries', [])))
                 log(f"Items found: {entries_count}. Downloading up to {max_files}.")
+                # Allow skipping individual unavailable items inside multi-video playlists
+                ydl_opts['ignoreerrors'] = True
+                ydl_instance = yt_dlp.YoutubeDL(ydl_opts)
             else:
                 log(f"Title: {info.get('title', 'Untitled')}")
 
@@ -8970,30 +9106,43 @@ def download_media(is_audio, url=None):
                     print(f"Warning: Output directory may not be writable: {e}")
                 
                 print("Starting yt-dlp download...")
+                download_retcode = 0
                 try:
                     # First attempt - use the configured options
-                    ydl_instance.download([url])
+                    download_retcode = ydl_instance.download([url])
                     print("yt-dlp download function completed")
                 except Exception as primary_error:
+                    if download_cancelled or cancel_event.is_set():
+                        raise
                     # If the primary method failed, try a fallback with simpler options
                     print("\n=== PRIMARY DOWNLOAD FAILED, TRYING FALLBACK ===")
                     print(f"Primary error: {str(primary_error)}")
                     
-                    # Create simpler fallback options
+                    # Create simpler fallback options (preserving ffmpeg, cookies, and JS runtimes)
                     fallback_opts = {
-                        'format': 'best' if not is_audio else 'bestaudio',
+                        'format': 'bv*+ba/b' if not is_audio else 'ba/b',
                         'outtmpl': output_template,
+                        'restrictfilenames': True,
+                        'windowsfilenames': True,
                         'nocheckcertificate': True,
-                        'ignoreerrors': True,
-                        'no_warnings': True,
+                        'ignoreerrors': bool(is_playlist),
+                        'playlist_items': f'1-{max_files}' if is_playlist else None,
+                        'noplaylist': not is_playlist,
+                        'ffmpeg_location': ffmpeg_path,
+                        'merge_output_format': current_format,
+                        'no_warnings': False,
                         'quiet': False,
-                        'verbose': True,
-                        'progress_hooks': [create_progress_hook()]
+                        'verbose': DEBUG_MODE,
+                        'progress_hooks': [create_progress_hook()],
                     }
                     if ydl_opts.get('cookiesfrombrowser'):
                         fallback_opts['cookiesfrombrowser'] = ydl_opts['cookiesfrombrowser']
                     if ydl_opts.get('js_runtimes'):
                         fallback_opts['js_runtimes'] = ydl_opts['js_runtimes']
+                    if ydl_opts.get('remote_components'):
+                        fallback_opts['remote_components'] = ydl_opts['remote_components']
+                    if ydl_opts.get('extractor_args'):
+                        fallback_opts['extractor_args'] = ydl_opts['extractor_args']
                     
                     if is_audio:
                         fallback_opts['postprocessors'] = [{
@@ -9004,7 +9153,7 @@ def download_media(is_audio, url=None):
                         
                     print(f"Trying fallback with simplified options: {fallback_opts}")
                     fallback_ydl = yt_dlp.YoutubeDL(fallback_opts)
-                    fallback_ydl.download([url])
+                    download_retcode = fallback_ydl.download([url])
                     print("Fallback download completed")
                 
             except yt_dlp.utils.DownloadError as download_error:
@@ -9083,11 +9232,30 @@ def download_media(is_audio, url=None):
                     details=str(e),
                     suggestion="Please try again. If the problem keeps happening, copy the details and report the issue."
                 )
+                hide_loading()
+                update_progress(0, "Ready to download")
+                return
             finally:
                 ydl_instance = None
 
             if download_cancelled:
                 log("Download cancelled")
+                return
+
+            new_downloaded_files = [
+                p for p in (snapshot_directory_files(output_path) - existing_output_files)
+                if p.suffix.lower() not in {'.part', '.ytdl', '.temp'}
+            ]
+            if download_retcode and not new_downloaded_files:
+                log("Download finished with errors and no new files were saved.")
+                show_error_dialog(
+                    "Download Incomplete",
+                    "No media files could be downloaded from this link.",
+                    details=f"yt-dlp returned status code {download_retcode} with no saved output files.",
+                    suggestion="Check that the items are public and available, or try another link.",
+                )
+                hide_loading()
+                update_progress(0, "Ready to download")
                 return
 
             renamed_files = rename_blank_downloaded_files(output_path, existing_output_files)
